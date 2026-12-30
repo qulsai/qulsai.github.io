@@ -9,13 +9,16 @@
     P.student ? dash() : login();
   }
   function login() {
-    const id = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, required: true }), pin = h('input', { type: 'password', autocomplete: 'off', inputmode: 'numeric', required: true }), err = h('p.err', { role: 'alert' }), btn = h('button.btn.primary', { type: 'submit' }, 'Sign in');
+    const id = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, required: true }), pin = h('input.pin', { type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', spellcheck: false, required: true }) /* not a password box, so browsers do not fill in the teacher's saved password */, err = h('p.err', { role: 'alert' }), btn = h('button.btn.primary', { type: 'submit' }, 'Sign in');
     const form = h('form', { onsubmit: async e => { e.preventDefault(); btn.disabled = true; err.textContent = ''; try { await api('POST', '/api/login', { role: 'student', id: id.value, password: pin.value }); await dash(); } catch (x) { err.textContent = x.message; pin.value = ''; pin.focus(); } btn.disabled = false; } },
       h('h1', 'Sign in to your exam'), h('label.f', h('span', 'Candidate ID'), id), h('label.f', h('span', 'PIN'), pin), btn, err, h('p.hint', 'Your ID and PIN are on the slip from your teacher. ', h('a', { href: 'teacher.html' }, 'Teacher sign-in')));
+    /* home, a dotted flight path, and an airplane */
     const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 600 800'); svg.setAttribute('preserveAspectRatio', 'xMidYMin slice'); svg.setAttribute('aria-hidden', 'true');
-    for (const [t, a] of [['path', { d: 'M74 420 C 210 420 190 290 330 270 S 470 200 520 120', fill: 'none', stroke: '#f2b134', 'stroke-width': 3, 'stroke-dasharray': '2 13', 'stroke-linecap': 'round' }], ['path', { d: 'M38 470 L70 440 L102 470 M48 462 V492 H92 V462', fill: 'none', stroke: '#fff', 'stroke-width': 4, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }], ['path', { d: 'M498 128 L556 82 L540 158 L526 136 Z', fill: '#f2b134' }]]) { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); }
-    fill(app, h('main.login', h('div.sky', svg, h('div.name', P.logo ? h('img', { src: '/media/' + P.logo, alt: P.academy }) : P.academy), h('p.motto', P.motto || P.academy)), h('div.signin', form)));
+    svg.setAttribute('viewBox', '0 0 560 210'); svg.setAttribute('aria-hidden', 'true');
+    for (const a of [{ d: 'M96 140 C 170 60 330 180 452 62', fill: 'none', stroke: '#f2b134', 'stroke-width': 4, 'stroke-dasharray': '1 14', 'stroke-linecap': 'round' },
+      { d: 'M22 158 L62 120 L102 158 M34 147 V194 H90 V147 M54 194 V170 H70 V194', fill: 'none', stroke: '#fff', 'stroke-width': 5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' },
+      { transform: 'translate(492 46) rotate(48) scale(3.7) translate(-12 -12)', fill: '#f2b134', d: 'M12 1.5c-.9 0-1.6 1-1.6 2.3V9L2.5 14v2.2l7.9-2.4v5l-2.2 1.7v1.8L12 21.2l3.8 1.1v-1.8l-2.2-1.7v-5l7.900 2.400V14l-7.900-5V3.800C13.600 2.500 12.900 1.500 12 1.500z' }]) { const e = document.createElementNS(NS, 'path'); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); }
+    fill(app, h('main.login', h('div.sky', P.logo ? h('img', { src: '/media/' + P.logo, alt: P.academy }) : h('div.name', P.academy), svg, h('p.motto', P.motto || P.academy)), h('div.signin', form)));
     id.focus();
   }
   async function dash() {

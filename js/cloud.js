@@ -357,27 +357,28 @@
 
   const admin = (m, p, f) => on(m, '/api/admin' + p, f, true);
   const summary = t => ({ id: t.id, title: t.title, type: t.type, updatedAt: t.updatedAt, ...t.sum, used: DB.exams.filter(e => e.testId === t.id).length });
-  const pub = s => ({ id: s.sid, name: s.name, batch: s.batch, phone: s.phone || '', inactive: !!s.inactive });
+  const pub = s => ({ id: s.sid, name: s.name, batch: s.batch, phone: s.phone || '', location: s.location || '', inactive: !!s.inactive });
   const exOut = e => ({ id: e._id, testId: e.testId, title: e.title, date: e.date, batch: e.batch, sections: e.sections, open: !!isOpen(e), openAt: isOpen(e) ? null : e.openAt, released: !!e.released, earlySubmit: !!e.earlySubmit, createdAt: e.createdAt, testTitle: (DB.tests.get(e.testId) || {}).title || '(deleted)', started: e.started || 0, finished: e.finished || 0, toMark: e.toMark || 0, expected: inBatch(e).length });
   admin('GET', '/overview', async () => ({ now: now(), settings: site(), addresses: [{ url: new URL('./', location.href).href.replace(/#.*$/, '') }], students: DB.students.map(pub), tests: [...DB.tests.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt), exams: DB.exams.map(exOut).reverse() }));
   admin('POST', '/refresh', async () => { await load(true); return { ok: true }; });
   admin('POST', '/settings', async (p, b) => {
     if (b.password) { if (b.password.length < 8) throw fail(400, 'Use at least 8 characters.'); const s = await signIn(sess('a').email, b.oldPassword); await auth('update', { password: b.password, returnSecureToken: true }, s.token); setSess('a', await signIn(s.email, b.password)); return { ok: true }; }
-    const s = { ...site() }; if (b.academy != null) s.academy = str(b.academy, 80) || s.academy; if (b.motto != null) s.motto = str(b.motto, 80); if (b.logo != null) s.logo = str(b.logo, 200000);
+    const s = { ...site() }; if (b.academy != null) s.academy = str(b.academy, 80) || s.academy; if (b.motto != null) s.motto = str(b.motto, 80); if (b.logo != null) s.logo = String(b.logo).length > 700000 ? '' : String(b.logo);
     await commit([{ path: 'public/site', data: s }]); localStorage.setItem('qs-site', JSON.stringify(s)); return { ok: true };
   });
   admin('POST', '/students', async (p, b) => {
-    const batch = str(b.batch, 40).trim() || 'QICU', prefix = batch.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'qs', out = [];
-    let n = Math.max(0, ...DB.students.map(s => s.sid.startsWith(prefix) && /^\d+$/.test(s.sid.slice(prefix.length)) ? +s.sid.slice(prefix.length) : 0));
-    for (const l of (b.names || []).slice(0, 95)) {
-      const [name, phone] = str(l, 200).split(/[\t,|]/).map(x => x.trim()); if (!name) continue;
+    const out = [];
+    for (const x of (b.students || []).slice(0, 95)) {
+      const name = str(x.name, 100).trim(), phone = str(x.phone, 40).trim(), location = str(x.location, 100).trim(), batch = str(x.batch, 40).trim() || 'QICU'; if (!name) continue;
+      let prefix = batch.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'qs'; if (/\d$/.test(prefix)) prefix += '-'; // batch "QICU 1" gives qicu1-001
+      let n = Math.max(0, ...DB.students.map(s => s.sid.startsWith(prefix) && /^\d{3}$/.test(s.sid.slice(prefix.length)) ? +s.sid.slice(prefix.length) : 0));
       const pin = newPin(); let sid, u;
-      try { for (;;) { sid = prefix + String(++n).padStart(3, '0'); try { u = await studentAccount(sid, pin); break; } catch (e) { if (e.message !== 'exists') throw e; } } const d = { sid, name, phone: phone || '', batch, pin, inactive: false, createdAt: Math.round(now()) }; await commit([{ path: 'students/' + u, data: d }]); DB.students.push({ ...d, _id: u }); out.push({ id: sid, name, batch, pin }); } catch (e) { if (!out.length) throw e; return { added: out, error: `Stopped at ${name}: ${e.message}` }; }
+      try { for (;;) { sid = prefix + String(++n).padStart(3, '0'); try { u = await studentAccount(sid, pin); break; } catch (e) { if (e.message !== 'exists') throw e; } } const d = { sid, name, phone, location, batch, pin, inactive: false, createdAt: Math.round(now()) }; await commit([{ path: 'students/' + u, data: d }]); DB.students.push({ ...d, _id: u }); out.push({ id: sid, name, batch, pin }); } catch (e) { if (!out.length) throw e; return { added: out, error: `Stopped at ${name}: ${e.message}` }; }
     }
     return { added: out };
   });
   const student = id => { const s = DB.students.find(x => x.sid === id); if (!s) throw fail(404, 'Student not found.'); return s; };
-  admin('POST', '/student/:id', async (p, b) => { const s = student(p.id), d = {}; if (b.name != null) d.name = str(b.name, 100).trim() || s.name; if (b.batch != null) d.batch = str(b.batch, 40).trim() || s.batch; if (b.phone != null) d.phone = str(b.phone, 40); if (b.inactive != null) d.inactive = !!b.inactive; await commit([{ path: 'students/' + s._id, mask: true, data: d }]); Object.assign(s, d); return pub(s); });
+  admin('POST', '/student/:id', async (p, b) => { const s = student(p.id), d = {}; if (b.name != null) d.name = str(b.name, 100).trim() || s.name; if (b.batch != null) d.batch = str(b.batch, 40).trim() || s.batch; if (b.phone != null) d.phone = str(b.phone, 40); if (b.location != null) d.location = str(b.location, 100).trim(); if (b.inactive != null) d.inactive = !!b.inactive; await commit([{ path: 'students/' + s._id, mask: true, data: d }]); Object.assign(s, d); return pub(s); });
   admin('POST', '/pins', async (p, b) => {
     const out = [];
     for (const id of b.ids || []) { const s = student(id); if (b.fresh) { const pin = newPin(), old = await signIn(mail(s.sid), s.pin).catch(x => { if (x.status && s.nextPin) return signIn(mail(s.sid), s.nextPin); throw x; }); await commit([{ path: 'students/' + s._id, mask: true, data: { nextPin: pin } }]); await auth('update', { password: pin, returnSecureToken: true }, old.token); await commit([{ path: 'students/' + s._id, mask: true, data: { pin } }]); s.pin = pin; s.nextPin = null; } out.push({ id: s.sid, name: s.name, batch: s.batch, pin: s.pin }); }

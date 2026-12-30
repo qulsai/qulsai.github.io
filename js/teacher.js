@@ -123,19 +123,45 @@
   /* students */
   function students(main) {
     let q = '', b = '';
-    const body = h('div'), names = h('textarea', { rows: 6, placeholder: 'Nusrat Jahan\nTanvir Ahmed, 01700000000' }), batch = h('input', { type: 'text', list: 'bl', value: batches()[0] || 'QICU' });
-    put(main, h('h1', 'Students'), h('section.panel', h('h2', 'Add students'), field('Names, one on each line', names, 'You can paste a column from Excel, up to 95 names at a time. A phone number after a comma is optional.'), h('datalist', { id: 'bl' }, batches().map(x => h('option', { value: x }))), h('div.row', field('Batch', batch), h('button.btn.primary', { onclick: tryDo(async () => { const l = names.value.split('\n').filter(x => x.trim()); if (!l.length) throw new Error('Write at least one name.'); return A('POST', '/students', { names: l, batch: batch.value }, 60000); }, async r => { if (r.error) toast(r.error, true); await slips(r.added); await route(); }) }, 'Add and create IDs'))),
+    const body = h('div'), rows = h('div'), blank = batch => ({ name: '', phone: '', location: '', batch });
+    let F = students.draft || [blank(batches()[0] || 'QICU')]; // kept if the page is left, or if adding stops half-way
+    const KEYS = ['name', 'phone', 'location', 'batch'], used = r => r.name.trim() || r.phone.trim() || r.location.trim();
+    const drawRows = focus => {
+      students.draft = F;
+      fill(rows, F.map((r, i) => {
+        const box = (k, label, more) => field(label, h('input', { type: 'text', value: r[k], autocomplete: 'off', 'data-k': k, oninput: e => { r[k] = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }, onpaste: e => paste(e, i, k), ...more }));
+        return h('div.stu', box('name', 'Name'), box('phone', 'Number', { inputmode: 'tel' }), box('location', 'Location'), box('batch', 'Batch', { list: 'bl' }),
+          h('button.btn', { type: 'button', 'aria-label': `Remove student ${i + 1}`, disabled: F.length === 1, onclick: () => { F.splice(i, 1); drawRows(); } }, 'Remove'));
+      }));
+      if (focus != null) $$('.stu', rows)[focus].querySelector('input').focus();
+    };
+    const addRow = () => { F.push(blank(F[F.length - 1].batch)); drawRows(F.length - 1); };
+    /* Cells copied from Excel spread over the boxes, starting at the box where they are pasted. */
+    const paste = (e, i, k) => {
+      const t = e.clipboardData.getData('text').replace(/\r/g, '').replace(/\n+$/, ''); if (!/[\n\t]/.test(t)) return;
+      e.preventDefault(); const from = KEYS.indexOf(k), batch = F[i].batch;
+      t.split('\n').filter(l => l.trim()).forEach((l, n) => { const r = F[i + n] = F[i + n] || blank(batch); l.split('\t').slice(0, 4 - from).forEach((c, m) => { r[KEYS[from + m]] = c.trim(); }); });
+      drawRows();
+    };
+    drawRows();
+    put(main, h('h1', 'Students'), h('section.panel', h('h2', 'Add students'), h('datalist', { id: 'bl' }, batches().map(x => h('option', { value: x }))), rows,
+      h('div.row', { style: 'margin-top:1em' }, h('button.btn', { type: 'button', onclick: addRow }, 'Add another student'), h('button.btn.primary', { onclick: tryDo(async () => {
+        const l = F.filter(used); if (!l.length) throw new Error('Write the name of at least one student.');
+        const bad = l.find(r => !r.name.trim() || !r.batch.trim()); if (bad) throw new Error(bad.name.trim() ? `Write a batch for ${bad.name}.` : 'One student has no name.');
+        if (l.length > 95) throw new Error('Add up to 95 students at a time.');
+        const r = await A('POST', '/students', { students: l }, 60000); const left = l.slice(r.added.length); students.draft = left.length ? left : null; return r;
+      }, async r => { if (r.error) toast(r.error, true); await slips(r.added); await route(); }) }, 'Save and create IDs')), h('p.hint', { style: 'margin-bottom:0' }, 'Number and Location are optional. You can also copy cells from Excel and paste them into the Name box.')),
       O.students.length ? h('div.row', { style: 'margin-bottom:.8em' }, h('input', { type: 'search', placeholder: 'Find a student', 'aria-label': 'Find a student', oninput: e => { q = e.target.value.toLowerCase(); draw(); } }), h('select', { 'aria-label': 'Batch', onchange: e => { b = e.target.value; draw(); } }, h('option', { value: '' }, 'All batches'), batches().map(x => h('option', { value: x }, x))), h('span.grow'), h('button.btn', { onclick: tryDo(async () => A('POST', '/pins', { ids: list().filter(s => !s.inactive).map(s => s.id) }), r => slips(r.added)) }, 'Show and print slips')) : null, body);
-    const list = () => O.students.filter(s => (!b || s.batch === b) && (!q || (s.name + s.id + s.phone).toLowerCase().includes(q)));
-    function draw() { const l = list(); fill(body, l.length ? h('div.panel.scroll', h('table.t', h('thead', h('tr', ['ID', 'Name', 'Batch', 'Phone', ''].map(x => h('th', x)))), h('tbody', l.map(s => h('tr', h('td', s.id), h('td', s.name, s.inactive ? [' ', h('span.tag', 'Off')] : null), h('td', s.batch), h('td', s.phone), h('td', h('div.row', { style: 'gap:.4em;flex-wrap:nowrap' }, h('button.btn.small', { onclick: tryDo(() => edit(s)) }, 'Edit'), h('button.btn.small', { onclick: tryDo(() => A('POST', '/pins', { ids: [s.id], fresh: true }), r => slips(r.added)) }, 'New PIN')))))))) : h('p.empty', O.students.length ? 'No student matches.' : '')); }
+    const list = () => O.students.filter(s => (!b || s.batch === b) && (!q || (s.name + s.id + s.phone + s.location).toLowerCase().includes(q)));
+    function draw() { const l = list(); fill(body, l.length ? h('div.panel.scroll', h('table.t', h('thead', h('tr', ['ID', 'Name', 'Number', 'Location', 'Batch', ''].map(x => h('th', x)))), h('tbody', l.map(s => h('tr', h('td', s.id), h('td', s.name, s.inactive ? [' ', h('span.tag', 'Off')] : null), h('td', s.phone), h('td', s.location), h('td', s.batch), h('td', h('div.row', { style: 'gap:.4em;flex-wrap:nowrap' }, h('button.btn.small', { onclick: tryDo(() => edit(s)) }, 'Edit'), h('button.btn.small', { onclick: tryDo(() => A('POST', '/pins', { ids: [s.id], fresh: true }), r => slips(r.added)) }, 'New PIN')))))))) : h('p.empty', O.students.length ? 'No student matches.' : '')); }
     draw();
   }
   async function edit(s) {
-    const n = h('input', { type: 'text', value: s.name }), b = h('input', { type: 'text', value: s.batch }), p = h('input', { type: 'text', value: s.phone }), off = h('input', { type: 'checkbox', checked: s.inactive });
-    const r = await dialog(s.id, [field('Name', n), field('Batch', b), field('Phone', p), h('label.c', off, 'Account off: cannot sign in, results are kept')], [['Delete student', 'del', ''], ['Cancel', false], ['Save', 'save', 'primary']]);
+    const n = h('input', { type: 'text', value: s.name }), b = h('input', { type: 'text', value: s.batch }), p = h('input', { type: 'text', value: s.phone }), loc = h('input', { type: 'text', value: s.location }), off = h('input', { type: 'checkbox', checked: s.inactive });
+    const r = await dialog(s.id, [field('Name', n), field('Number', p), field('Location', loc), field('Batch', b), h('label.c', off, 'Account off: cannot sign in, results are kept')], [['Delete student', 'del', ''], ['Cancel', false], ['Save', 'save', 'primary']]);
     if (!r) return false;
     if (r === 'del') { if (!await confirmBox(`Delete ${s.name}?`, 'You cannot undo this.', 'Delete', true)) return false; return A('DELETE', '/student/' + s.id); }
-    return A('POST', '/student/' + s.id, { name: n.value, batch: b.value, phone: p.value, inactive: off.checked });
+    return A('POST', '/student/' + s.id, { name: n.value, batch: b.value, phone: p.value, location: loc.value, inactive: off.checked });
   }
   async function slips(l) {
     const url = (O.addresses.find(a => !a.virtual) || {}).url || '';
@@ -162,7 +188,7 @@
     const s = O.settings, name = h('input', { type: 'text', value: s.academy }), motto = h('input', { type: 'text', value: s.motto }), o = h('input', { type: 'password', autocomplete: 'current-password' }), n = h('input', { type: 'password', autocomplete: 'new-password' });
     const checks = h('div');
     put(main, h('h1', 'Settings'), h('section.panel', h('h2', 'Safety check'), h('p', 'Tries to open answer keys, PINs and other students’ work as a stranger and as a student. Run it after you change anything in Firebase.'), h('button.btn.primary', { onclick: tryDo(async () => { const r = await A('POST', '/security-check'); fill(checks, h('p', h('b', r.tests.every(x => x.ok) ? `All ${r.tests.length} checks passed.` : 'Something is not safe. Do not run exams yet.')), h('ul', r.tests.map(x => h('li', h('span.tag', { class: x.ok ? 'ok' : 'bad' }, x.ok ? 'Passed' : 'FAILED'), ' ', x.name)))); }, null) }, 'Run the safety check'), checks),
-      h('section.panel', h('h2', 'Academy'), field('Name', name), field('Motto on the sign-in page', motto), h('div.row', s.logo ? h('img', { src: '/media/' + s.logo, alt: 'Logo', style: 'max-height:60px' }) : null, h('button.btn.small', { onclick: tryDo(async () => { const f = await pickFile('image/png,image/jpeg,image/webp'); if (!f) return false; const b = await createImageBitmap(f), k = Math.min(1, 360 / b.width, 120 / b.height), c = h('canvas', { width: Math.round(b.width * k), height: Math.round(b.height * k) }); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); await A('POST', '/settings', { logo: c.toDataURL('image/png') }); }) }, s.logo ? 'Change logo' : 'Add your logo'), s.logo ? h('button.btn.small', { onclick: tryDo(() => A('POST', '/settings', { logo: '' })) }, 'Remove logo') : null)),
+      h('section.panel', h('h2', 'Academy'), field('Name', name), field('Motto on the sign-in page', motto), h('div.row', s.logo ? h('img', { src: '/media/' + s.logo, alt: 'Logo', style: 'max-height:60px' }) : null, h('button.btn.small', { onclick: tryDo(async () => { const f = await pickFile('image/png,image/jpeg,image/webp'); if (!f) return false; const b = await createImageBitmap(f), k = Math.min(1, 800 / b.width, 600 / b.height), c = h('canvas', { width: Math.round(b.width * k), height: Math.round(b.height * k) }); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); await A('POST', '/settings', { logo: c.toDataURL('image/webp', .92) }); }) }, s.logo ? 'Change logo' : 'Add your logo'), s.logo ? h('button.btn.small', { onclick: tryDo(() => A('POST', '/settings', { logo: '' })) }, 'Remove logo') : null)),
       h('p', h('button.btn.primary', { onclick: tryDo(() => A('POST', '/settings', { academy: name.value, motto: motto.value }), async () => { await route(); toast('Saved.'); }) }, 'Save settings')),
       h('section.panel', h('h2', 'Teacher password'), field('Current password', o), field('New password (at least 8 characters)', n), h('button.btn', { onclick: tryDo(() => { if (!n.value) throw new Error('Write a new password.'); return A('POST', '/settings', { oldPassword: o.value, password: n.value }); }, () => { o.value = n.value = ''; toast('Password changed.'); }) }, 'Change password')));
   }
