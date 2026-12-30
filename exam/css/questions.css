@@ -1,0 +1,45 @@
+/* Question styles shared by the exam and the teacher preview. Colours come from variables so contrast modes work. */
+.questions,.passage{line-height:1.55}
+.group{margin:0 0 2.2em}
+.gh{font-size:1.08em;margin:0 0 .35em;font-weight:700}
+.ins{margin:0 0 .9em}.ins p{margin:.2em 0}
+.gt{margin:.4em 0 .7em;font-size:1.05em}
+.gimg{max-width:100%;height:auto;display:block;margin:.6em 0 1em;background:#fff}
+.gapbody p{margin:.45em 0}.gapbody ul{margin:.3em 0;padding-left:1.4em}.gapbody li{margin:.35em 0}
+.gapbody table,.passage table,.wprompt table{border-collapse:collapse;margin:.6em 0;max-width:100%}
+.gapbody td,.gapbody th,.passage td,.passage th,.wprompt td,.wprompt th{border:1px solid var(--line);padding:.45em .6em;vertical-align:top;text-align:left}
+.center{text-align:center!important}
+.gapin{font:inherit;color:inherit;background:var(--field);border:1px solid var(--strong);border-radius:3px;width:9.5em;max-width:100%;padding:.12em .4em;margin:.1em .15em;text-align:left}
+.gapin::placeholder{color:var(--fg);opacity:1;font-weight:700;text-align:center}
+.gapin:focus,.zone:focus-visible{outline:2px solid var(--focus);outline-offset:0;border-color:var(--focus)}
+.q{display:flex;gap:.7em;margin:0 0 1.3em}
+.qn{flex:none;font-weight:700;min-width:1.9em;text-align:center;border:1px solid transparent;padding:.02em .25em;height:fit-content}
+.current .qn,.current>td .qn{border-color:var(--focus)}
+.qb{flex:1;min-width:0}.qt{margin-bottom:.45em}
+.opt{display:flex;gap:.6em;align-items:flex-start;padding:.32em .5em;border-radius:3px;cursor:pointer}
+.opt:hover{background:var(--hover)}
+.opt input{margin:.28em 0 0;width:1.05em;height:1.05em;flex:none;accent-color:var(--focus)}
+.opt:has(input:checked){background:var(--sel)}
+.opt .k{min-width:1em}
+.zone{display:inline-block;min-width:9em;min-height:1.75em;padding:.12em .55em;margin:.12em .2em;border:1px dashed var(--strong);border-radius:3px;background:var(--field);text-align:center;vertical-align:middle;cursor:pointer;line-height:1.4}
+.zone.wide{display:block;margin:.3em 0}
+.zone.full{border-style:solid;text-align:left;background:var(--sel);cursor:grab}
+.zone.over{background:var(--hover);border-color:var(--focus);border-style:solid}
+.hslot{margin:.9em 0 .3em}
+.bank{border:1px solid var(--line);border-radius:4px;padding:.7em;margin:1em 0;display:flex;flex-direction:column;gap:.4em;align-items:flex-start}
+.gapbody+.bank{flex-direction:row;flex-wrap:wrap}.gapbody+.bank .chip.used{display:none}
+.bank-title{font-weight:700;margin-bottom:.2em}
+.chip{font:inherit;color:inherit;text-align:left;background:var(--field);border:1px solid var(--strong);border-radius:3px;padding:.25em .6em;cursor:grab;line-height:1.4}
+.chip:hover{background:var(--hover)}
+.chip.used{visibility:hidden}
+.chip.picked{outline:2px solid var(--focus);background:var(--sel)}
+.mrow{display:flex;gap:1em;align-items:center;justify-content:space-between;margin:.5em 0}.mt{flex:1}
+.mwrap{display:grid;gap:1em}
+.gridwrap{overflow-x:auto}
+.grid{border-collapse:collapse;width:100%}
+.grid th,.grid td{border:1px solid var(--line);padding:.4em .55em}.grid td.c{padding:0;text-align:center;width:2.6em}
+.grid td.c label{display:block;padding:.45em;cursor:pointer}.grid td.c label:hover{background:var(--hover)}.grid td.c:has(:checked){background:var(--sel)}
+.grid input{accent-color:var(--focus);width:1.05em;height:1.05em;vertical-align:middle}
+.optlist{border:1px solid var(--line);border-radius:4px;padding:.6em .8em;margin:.5em 0 1em;display:grid;gap:.25em}
+.ptitle{font-size:1.35em;margin:0 0 .3em}.pintro{font-style:italic;margin:.2em 0 1em}
+.ptext p{margin:0 0 .95em}.ptext img{max-width:100%}
