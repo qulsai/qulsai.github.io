@@ -31,13 +31,32 @@
   const batches = () => [...new Set(O.students.map(s => s.batch))].sort();
   const batchName = b => b === '*' ? 'All students' : b;
 
+  /* Find and Sort, shared by Exams and Question papers. The sort choice is remembered on this computer. */
+  const SORTS = [['new', 'Date: newest first'], ['old', 'Date: oldest first'], ['az', 'Name: A to Z'], ['za', 'Name: Z to A'], ['status', 'Status']];
+  const find = { exams: '', papers: '' }, sortBy = {};
+  function finder(key, label, draw) {
+    if (!sortBy[key]) { let v; try { v = localStorage.getItem('sort-' + key); } catch (_) {} sortBy[key] = SORTS.some(([k]) => k === v) ? v : 'new'; }
+    return h('div.row', { style: 'margin-bottom:.8em' }, h('input', { type: 'search', placeholder: label, 'aria-label': label, value: find[key], oninput: e => { find[key] = e.target.value; draw(); } }),
+      h('label.row', { style: 'gap:.4em' }, 'Sort by', h('select', { onchange: e => { sortBy[key] = e.target.value; try { localStorage.setItem('sort-' + key, e.target.value); } catch (_) {} draw(); } }, SORTS.map(([k, n]) => h('option', { value: k, selected: k === sortBy[key] }, n)))));
+  }
+  function arrange(key, list, { text, date, rank }) {
+    const words = find[key].toLowerCase().split(/\s+/).filter(Boolean), name = (a, b) => a.title.localeCompare(b.title, 'en', { numeric: true, sensitivity: 'base' }), newest = (a, b) => date(a) < date(b) ? 1 : date(a) > date(b) ? -1 : 0;
+    const by = { new: newest, old: (a, b) => newest(b, a), az: name, za: (a, b) => name(b, a), status: (a, b) => rank(a) - rank(b) || newest(a, b) }[sortBy[key]];
+    return list.filter(x => { const t = text(x).toLowerCase(); return words.every(w => t.includes(w)); }).sort(by);
+  }
+
   /* exams */
   function exams(main) {
     const on = O.addresses.filter(a => !a.virtual);
     put(main, h('section.panel', h('div.row', h('div.grow', h('div.hint', 'Students open this address in Chrome or Edge:'), on.length ? on.map(a => h('div.addr', a.url)) : h('p', 'This computer is not on a network yet. Connect it to the Wi-Fi or router that the students use.')))),
       h('div.row', { style: 'margin-bottom:1em' }, h('h1.grow', { style: 'margin:0' }, 'Exams'), h('button.btn.primary', { onclick: newExam }, 'New exam')));
     if (!O.exams.length) { put(main, h('p.empty', O.students.length ? 'No exams yet. Press New exam and choose a question paper and a batch.' : 'Start by adding your students in the Students tab. Then come back and press New exam.')); return; }
-    put(main, h('div.panel.scroll', h('table.t', h('thead', h('tr', ['Exam', 'Date', 'Batch', 'Status', 'Started', 'Finished', 'Writing to mark', ''].map(x => h('th', x)))), h('tbody', O.exams.map(e => h('tr', h('td', h('b', e.title), h('div.hint', e.testTitle !== e.title && e.testTitle)), h('td', dateText(e.date)), h('td', batchName(e.batch)), h('td', state(e)), h('td.n', `${e.started}/${e.expected}`), h('td.n', e.finished), h('td.n', e.toMark || '–'), h('td', h('div.row', { style: 'flex-wrap:nowrap;gap:.4em' }, h('button.btn.small', { onclick: () => go('#/exam/' + e.id) }, 'Open'), h('button.btn.small', { onclick: tryDo(() => deleteExam(e)) }, 'Delete')))))))));
+    const body = h('div');
+    function draw() {
+      const l = arrange('exams', O.exams, { text: e => [e.title, e.testTitle, batchName(e.batch), dateText(e.date), state(e).textContent].join(' '), date: e => (e.date || '0') + ' ' + String(e.createdAt).padStart(15, '0'), rank: e => e.open ? 0 : e.openAt ? 1 : e.released ? 3 : 2 });
+      fill(body, l.length ? h('div.panel.scroll', h('table.t', h('thead', h('tr', ['Exam', 'Date', 'Batch', 'Status', 'Started', 'Finished', 'Writing to mark', ''].map(x => h('th', x)))), h('tbody', l.map(e => h('tr', h('td', h('b', e.title), h('div.hint', e.testTitle !== e.title && e.testTitle)), h('td', dateText(e.date)), h('td', batchName(e.batch)), h('td', state(e)), h('td.n', `${e.started}/${e.expected}`), h('td.n', String(e.finished)), h('td.n', e.toMark || '–'), h('td', h('div.row', { style: 'flex-wrap:nowrap;gap:.4em' }, h('button.btn.small', { onclick: () => go('#/exam/' + e.id) }, 'Open'), h('button.btn.small', { onclick: tryDo(() => deleteExam(e)) }, 'Delete')))))))) : h('p.empty', 'No exam matches.'));
+    }
+    put(main, finder('exams', 'Find an exam', draw), body); draw();
   }
   const state = e => e.open ? h('span.tag.live', 'Open now') : e.openAt ? h('span.tag', 'Opens ' + new Date(e.openAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })) : e.released ? h('span.tag.ok', 'Results released') : h('span.tag', 'Closed');
   async function deleteExam(e, n) {
@@ -119,15 +138,25 @@
 
   /* question papers */
   function tests(main) {
+    const dayOf = t => t.updatedAt ? new Date(t.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '–';
     const addFile = (b, sec) => A('POST', '/test-import', { ...b, section: sec });
-    const row = t => h('tr', h('td', h('b', t.title), h('div.hint', t.used ? `Used in ${t.used} exam${t.used > 1 ? 's' : ''}` : 'Not used yet')), h('td', t.type === 'general' ? 'General Training' : 'Academic'), h('td', `${t.listening} questions${t.listening && !t.audio ? ', no audio' : ''}`), h('td', `${t.reading} questions`), h('td', `${t.writing} tasks`), h('td', t.problems ? h('span.tag.warn', `${t.problems} to check`) : h('span.tag.ok', 'Ready')),
+    const row = t => h('tr', h('td', { style: 'min-width:11em' }, h('b', t.title), h('div.hint', t.used ? `Used in ${t.used} exam${t.used > 1 ? 's' : ''}` : 'Not used yet')), h('td', t.type === 'general' ? 'General Training' : 'Academic'), h('td', `${t.listening}${t.listening && !t.audio ? ', no audio' : ''}`), h('td', `${t.reading}`), h('td', `${t.writing}`), h('td', { style: 'white-space:nowrap' }, dayOf(t)), h('td', t.problems ? h('span.tag.warn', `${t.problems} to check`) : h('span.tag.ok', 'Ready')),
       h('td', h('select', { 'aria-label': `Section for ${t.title}`, onchange: async e => { const el = e.target; el.disabled = true; try { await A('POST', `/test/${t.id}/section`, { section: el.value }); toast(`Moved to ${PAPER_SECTIONS.find(([k]) => k === el.value)[1]}`); await route(); } catch (x) { el.value = t.section; el.disabled = false; toast(x.message, true); } } }, PAPER_SECTIONS.map(([k, n]) => h('option', { value: k, selected: k === t.section }, n)))),
       h('td', h('div.row', { style: 'flex-wrap:nowrap;gap:.4em' }, h('button.btn.small', { onclick: tryDo(async () => { if (O.exams.some(e => e.testId === t.id && e.open)) return confirmBox('An exam with this paper is open', 'Students are using it now. Adding or removing questions would change their question numbers.', 'Edit anyway', true); }, () => go('#/test/' + t.id)) }, 'Edit'), h('button.btn.small', { onclick: tryDo(async () => { const x = await A('GET', '/test/' + t.id); return A('POST', '/test', { ...x, id: undefined, title: x.title + ' (copy)' }, 60000); }) }, 'Copy'), h('button.btn.small', { onclick: tryDo(async () => { const b = await A('GET', `/test/${t.id}/export`); download(`${t.title}.qstest.json`, JSON.stringify(b), 'application/json'); }, null) }, 'Export'), h('button.btn.small', { onclick: tryDo(async () => { if (!await confirmBox(`Delete ${t.title}?`, 'You cannot undo this.', 'Delete', true)) return false; await A('DELETE', '/test/' + t.id); }) }, 'Delete'))));
-    put(main, h('h1', 'Question papers'), PAPER_SECTIONS.map(([k, name]) => { const list = O.tests.filter(t => t.section === k);
-      return h('section', { 'data-section': k, style: 'margin-bottom:2em' }, h('div.row', { style: 'margin-bottom:.7em' }, h('h2.grow', { style: 'margin:0' }, name, ' ', h('span.tag', list.length)),
+    const boxes = PAPER_SECTIONS.map(([k]) => [k, h('span.tag'), h('div')]);
+    function draw() {
+      for (const [k, count, box] of boxes) {
+        const all = O.tests.filter(t => t.section === k), list = arrange('papers', all, { text: t => [t.title, t.type === 'general' ? 'General Training' : 'Academic', dayOf(t), t.problems ? 'to check' : 'Ready', t.used ? 'Used' : 'Not used yet'].join(' '), date: t => t.updatedAt || 0, rank: t => t.problems ? 0 : t.used ? 2 : 1 });
+        count.textContent = list.length === all.length ? all.length : `${list.length} of ${all.length}`;
+        fill(box, list.length ? h('div.panel.scroll', h('table.t', h('thead', h('tr', ['Name', 'Type', 'Listening questions', 'Reading questions', 'Writing tasks', 'Last changed', 'Status', 'Section', ''].map(x => h('th', x)))), h('tbody', list.map(row)))) : h('p.empty', { style: 'padding:.4em 0' }, all.length ? 'No question paper matches in this section.' : 'No question papers in this section yet.'));
+      }
+    }
+    put(main, h('h1', 'Question papers'), O.tests.length ? finder('papers', 'Find a question paper', draw) : null, PAPER_SECTIONS.map(([k, name], i) => {
+      return h('section', { 'data-section': k, style: 'margin-bottom:2em' }, h('div.row', { style: 'margin-bottom:.7em' }, h('h2.grow', { style: 'margin:0' }, name, ' ', boxes[i][1]),
         h('button.btn', { onclick: tryDo(async () => { const f = await pickFile('.json'); if (!f) return false; let b; try { b = JSON.parse(await f.text()); } catch (_) { throw new Error('This file is not a test file.'); } return addFile(b, k); }, r => { toast(`Added ${r.title}`); return route(); }) }, 'Import a test file'), h('button.btn.primary', { onclick: () => go('#/test/new/' + k) }, 'New question paper')),
-        list.length ? h('div.panel.scroll', h('table.t', h('thead', h('tr', ['Name', 'Type', 'Listening', 'Reading', 'Writing', 'Check', 'Section', ''].map(x => h('th', x)))), h('tbody', list.map(row)))) : h('p.empty', { style: 'padding:.4em 0' }, 'No question papers in this section yet.')); }),
+        boxes[i][2]); }),
       O.tests.length ? null : h('p', h('button.btn', { onclick: tryDo(async () => addFile(await (await fetch('demo/demo.qstest.json')).json(), 'practice')) }, 'Add the demo test')));
+    draw();
   }
 
   /* students */
