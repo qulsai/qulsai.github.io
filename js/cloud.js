@@ -216,29 +216,29 @@
   let DB = null; // everything small is loaded once, then kept up to date here: this saves the free daily reads
   async function load(force) {
     if (DB && !force) return DB;
-    const [students, tests, exams] = await Promise.all([query('', 'students'), query('', 'tests', { select: ['title', 'type', 'updatedAt', 'sum'] }), query('', 'exams')]);
-    return (DB = { students: students.sort((a, b) => a.sid.localeCompare(b.sid)), tests: new Map(tests.map(t => [t._id, { id: t._id, title: t.title, type: t.type, updatedAt: t.updatedAt, sum: J(t.sum), full: null }])), exams: exams.sort((a, b) => a.createdAt - b.createdAt), live: new Map() });
+    const [students, tests, exams] = await Promise.all([query('', 'students'), query('', 'tests', { select: ['title', 'type', 'section', 'updatedAt', 'sum'] }), query('', 'exams')]);
+    return (DB = { students: students.sort((a, b) => a.sid.localeCompare(b.sid)), tests: new Map(tests.map(t => [t._id, { id: t._id, title: t.title, type: t.type, section: paperSection(t), updatedAt: t.updatedAt, sum: J(t.sum), full: null }])), exams: exams.sort((a, b) => a.createdAt - b.createdAt), live: new Map() });
   }
   const uid = p => p + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(16).padStart(2, '0')).join('');
   const str = (s, n = 300) => String(s == null ? '' : s).slice(0, n);
   const newPin = () => { let s = ''; while (s.length < 8) { const x = crypto.getRandomValues(new Uint8Array(1))[0]; if (x < 250) s += x % 10; } return s; };
   const mail = sid => `${sid}@${DOMAIN}`;
   const findExam = id => { const e = DB.exams.find(x => x._id === id); if (!e) throw fail(404, 'Exam not found.'); return e; };
-  async function fullTest(id) { const t = DB.tests.get(id); if (!t) throw fail(404, 'The question paper was deleted.'); if (!t.full) { const d = await get('tests/' + id); if (!d) throw fail(404, 'Test not found.'); t.full = { ...J(d.json), id }; } return t.full; }
+  async function fullTest(id) { const t = DB.tests.get(id); if (!t) throw fail(404, 'The question paper was deleted.'); if (!t.full) { const d = await get('tests/' + id); if (!d) throw fail(404, 'Test not found.'); t.full = { ...J(d.json), id }; } t.full.section = t.section; return t.full; }
   const inBatch = e => DB.students.filter(s => !s.inactive && (e.batch === '*' || s.batch === e.batch));
   const mediaName = s => /^[a-f0-9]{16,64}\.[a-z0-9]{2,5}$/.test(String(s || '')) ? s : '';
   function cleanTest(t) {
     const grp = g => ({ type: Engine.TYPES[g.type] ? g.type : 'gap', title: str(g.title), instructions: str(g.instructions, 5000), image: mediaName(g.image), html: str(g.html, 4e5), text: str(g.text, 4e5), options: str(g.options, 2e4), reuse: !!g.reuse, display: g.display === 'grid' ? 'grid' : 'drag' });
     const parts = (s, x) => ((s && s.parts) || []).slice(0, 10).map(p => ({ title: str(p.title), intro: str(p.intro, 2000), groups: (p.groups || []).slice(0, 30).map(grp), ...x(p) })), mins = (v, d) => Math.min(300, Math.max(1, Number(v) || d)), L = t.listening || {}, R = t.reading || {}, W = t.writing || {};
-    return { title: str(t.title, 120) || 'Untitled test', type: t.type === 'general' ? 'general' : 'academic', listening: { audioMode: L.audioMode === 'parts' ? 'parts' : 'full', audio: mediaName(L.audio), audioDur: Number(L.audioDur) || 0, minutes: mins(L.minutes, 32), parts: parts(L, p => ({ audio: mediaName(p.audio), audioDur: Number(p.audioDur) || 0 })) }, reading: { minutes: mins(R.minutes, 60), parts: parts(R, p => ({ html: str(p.html, 4e5) })) }, writing: { minutes: mins(W.minutes, 60), parts: (W.parts || []).slice(0, 4).map(p => ({ title: str(p.title), html: str(p.html, 4e5), image: mediaName(p.image), minWords: Number(p.minWords) || 0, time: Number(p.time) || 0 })) } };
+    return { title: str(t.title, 120) || 'Untitled test', section: paperSection(t), type: t.type === 'general' ? 'general' : 'academic', listening: { audioMode: L.audioMode === 'parts' ? 'parts' : 'full', audio: mediaName(L.audio), audioDur: Number(L.audioDur) || 0, minutes: mins(L.minutes, 32), parts: parts(L, p => ({ audio: mediaName(p.audio), audioDur: Number(p.audioDur) || 0 })) }, reading: { minutes: mins(R.minutes, 60), parts: parts(R, p => ({ html: str(p.html, 4e5) })) }, writing: { minutes: mins(W.minutes, 60), parts: (W.parts || []).slice(0, 4).map(p => ({ title: str(p.title), html: str(p.html, 4e5), image: mediaName(p.image), minWords: Number(p.minWords) || 0, time: Number(p.time) || 0 })) } };
   }
   function mediaOf(t) { const o = new Set([t.listening.audio]); for (const s of [t.listening, t.reading]) for (const p of s.parts) { o.add(p.audio); p.groups.forEach(g => o.add(g.image)); } t.writing.parts.forEach(p => o.add(p.image)); return [...o].filter(Boolean); }
   async function saveTest(b) {
     const old = b.id && DB.tests.get(b.id), id = old ? old.id : uid('t'), full = { ...cleanTest(b), id }, c = comp(full), json = JSON.stringify(full);
     if (new Blob([json]).size > 980000) throw fail(400, 'This question paper is too long to store. Make the texts shorter.');
     const sum = { listening: c.listening.total, reading: c.reading.total, writing: full.writing.parts.length, audio: audioList(full).length, problems: c.listening.problems.length + c.reading.problems.length }, updatedAt = Math.round(now());
-    await commit([{ path: 'tests/' + id, data: { title: full.title, type: full.type, updatedAt, sum: JSON.stringify(sum), json } }]);
-    DB.tests.set(id, { id, title: full.title, type: full.type, updatedAt, sum, full });
+    await commit([{ path: 'tests/' + id, data: { title: full.title, type: full.type, section: full.section, updatedAt, sum: JSON.stringify(sum), json } }]);
+    DB.tests.set(id, { id, title: full.title, type: full.type, section: full.section, updatedAt, sum, full });
     for (const e of DB.exams.filter(e => e.testId === id)) { if (e.open || e.openAt) await publish(e); if (DB.live.has(e._id)) await summarise(e); else if (e.started) { await liveOf(e); await summarise(e); } } // a corrected key marks everyone again
     return { id, title: full.title };
   }
@@ -356,7 +356,7 @@
   });
 
   const admin = (m, p, f) => on(m, '/api/admin' + p, f, true);
-  const summary = t => ({ id: t.id, title: t.title, type: t.type, updatedAt: t.updatedAt, ...t.sum, used: DB.exams.filter(e => e.testId === t.id).length });
+  const summary = t => ({ id: t.id, title: t.title, type: t.type, section: t.section, updatedAt: t.updatedAt, ...t.sum, used: DB.exams.filter(e => e.testId === t.id).length });
   const pub = s => ({ id: s.sid, name: s.name, batch: s.batch, phone: s.phone || '', location: s.location || '', inactive: !!s.inactive });
   const exOut = e => ({ id: e._id, testId: e.testId, title: e.title, date: e.date, batch: e.batch, sections: e.sections, open: !!isOpen(e), openAt: isOpen(e) ? null : e.openAt, released: !!e.released, earlySubmit: !!e.earlySubmit, createdAt: e.createdAt, testTitle: (DB.tests.get(e.testId) || {}).title || '(deleted)', started: e.started || 0, finished: e.finished || 0, toMark: e.toMark || 0, expected: inBatch(e).length });
   admin('GET', '/overview', async () => ({ now: now(), settings: site(), addresses: [{ url: new URL('./', location.href).href.replace(/#.*$/, '') }], students: DB.students.map(pub), tests: [...DB.tests.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt), exams: DB.exams.map(exOut).reverse() }));
@@ -393,9 +393,13 @@
 
   admin('GET', '/test/:id', async p => JSON.parse(JSON.stringify(await fullTest(p.id))));
   admin('POST', '/test', (p, b) => saveTest(b));
+  admin('POST', '/test/:id/section', async (p, b) => {
+    const t = DB.tests.get(p.id); if (!t) throw fail(404, 'Test not found.'); if (!PAPER_SECTIONS.some(([k]) => k === b.section)) throw fail(400, 'Choose a section.');
+    const updatedAt = Math.round(now()); await commit([{ path: 'tests/' + p.id, mask: true, exists: true, data: { section: b.section, updatedAt } }]); Object.assign(t, { section: b.section, updatedAt }); return { ok: true };
+  });
   admin('DELETE', '/test/:id', async p => { if (DB.exams.some(e => e.testId === p.id)) throw fail(409, 'This test is used in an exam. Delete that exam first.'); await commit([{ del: 'tests/' + p.id }]); DB.tests.delete(p.id); return { ok: true }; });
   admin('GET', '/test/:id/export', p => bundle(p.id));
-  admin('POST', '/test-import', async (p, b) => { if (!b || b.format !== 'qulsai-test-1' || !b.test) throw fail(400, 'This is not a test file exported from this system.'); let text = JSON.stringify(b.test); for (const [n, d] of Object.entries(b.media || {})) { const ext = n.split('.').pop(); if (!TYPES[ext]) continue; const m = await storeMedia(new Blob([unb64(d)]), ext); text = text.split(n).join(m); } return saveTest({ ...JSON.parse(text), id: undefined }); });
+  admin('POST', '/test-import', async (p, b) => { if (!b || b.format !== 'qulsai-test-1' || !b.test) throw fail(400, 'This is not a test file exported from this system.'); let text = JSON.stringify(b.test); for (const [n, d] of Object.entries(b.media || {})) { const ext = n.split('.').pop(); if (!TYPES[ext]) continue; const m = await storeMedia(new Blob([unb64(d)]), ext); text = text.split(n).join(m); } return saveTest({ ...JSON.parse(text), id: undefined, ...(PAPER_SECTIONS.some(([k]) => k === b.section) ? { section: b.section } : {}) }); });
   admin('POST', '/preview/:id', async (p, b) => { const t = await fullTest(p.id), id = 'preview~' + uid(''), secs = SECTIONS.filter(s => !b.section || s === b.section); localStorage.setItem(id, JSON.stringify({ id, eid: 'preview', uid: 'preview', sid: 'preview', name: 'Teacher preview', testId: p.id, preview: true, events: [], works: {}, info: infoOf(t), content: Object.fromEntries(secs.map(s => [s, contentOf(t, s)])), exam: { title: 'Teacher preview', date: '', sections: secs, limits: limitsOf(t), open: true, earlySubmit: true } })); return { id }; });
 
   admin('POST', '/exam', async (p, b) => {

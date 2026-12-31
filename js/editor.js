@@ -40,13 +40,13 @@ function blankTest() {
 }
 
 async function openEditor(app, id, leave) {
-  const T = id === 'new' ? blankTest() : await api('GET', '/api/admin/test/' + id);
+  const T = id === 'new' ? { ...blankTest(), section: location.hash.split('/')[3] || 'qicu' } : await api('GET', '/api/admin/test/' + id);
   let sec = 'listening', part = 0, dirty = false, timer = null, saving = null, pvTimer = null, dead = false;
   const status = h('span', { role: 'status' }), left = h('div.l'), right = h('div.r', { 'aria-label': 'Student view' });
   const setStatus = () => { status.textContent = saving ? 'Saving…' : dirty ? 'Not saved yet' : T.id ? 'Saved' : ''; };
   async function saveNow() {
     clearTimeout(timer); if (saving) await saving; if (!dirty) return;
-    dirty = false; saving = api('POST', '/api/admin/test', T, 60000).then(r => { T.id = r.id; if (location.hash === '#/test/new') history.replaceState(null, '', '#/test/' + r.id); }).catch(e => { dirty = true; toast('Not saved: ' + e.message, true); });
+    dirty = false; saving = api('POST', '/api/admin/test', T, 60000).then(r => { T.id = r.id; if (location.hash.startsWith('#/test/new')) history.replaceState(null, '', '#/test/' + r.id); }).catch(e => { dirty = true; toast('Not saved: ' + e.message, true); });
     setStatus(); await saving; saving = null; setStatus();
   }
   function touch() { dirty = true; setStatus(); clearTimeout(timer); timer = setTimeout(saveNow, 5000); clearTimeout(pvTimer); pvTimer = setTimeout(preview, 350); }
@@ -125,7 +125,7 @@ async function openEditor(app, id, leave) {
   }
   const title = h('input', { type: 'text', value: T.title, placeholder: 'Test name, for example QICU Test 12', 'aria-label': 'Test name', style: 'width:22em', oninput: () => { T.title = title.value; touch(); } });
   const close = () => { if (dirty) saveNow(); dead = true; removeEventListener('beforeunload', warn); clearTimeout(timer); clearTimeout(pvTimer); };
-  fill(app, h('header.bar', h('button.btn', { type: 'button', onclick: async () => { await saveNow(); if (dirty) { if (!await confirmBox('Leave without saving?', 'The last changes could not be saved.', 'Leave', true)) return; dirty = false; } close(); leave(); } }, 'Back'), title, choose([['academic', 'Academic'], ['general', 'General Training']], T.type, v => { T.type = v; touch(); }), h('span.grow', status),
+  fill(app, h('header.bar', h('button.btn', { type: 'button', onclick: async () => { await saveNow(); if (dirty) { if (!await confirmBox('Leave without saving?', 'The last changes could not be saved.', 'Leave', true)) return; dirty = false; } close(); leave(); } }, 'Back'), title, choose(PAPER_SECTIONS, T.section, v => { T.section = v; touch(); }), choose([['academic', 'Academic'], ['general', 'General Training']], T.type, v => { T.type = v; touch(); }), h('span.grow', status),
     h('button.btn', { type: 'button', onclick: async () => { const b = await dialog('Try as a student', h('p', 'This opens the real exam screen with the clock. Nothing is stored.'), [['Cancel', false], ...['listening', 'reading', 'writing'].map(s => [cap(s), s, ''])]); if (!b) return; await saveNow(); if (!T.id) return toast('Give the test a name first.', true); try { const r = await api('POST', '/api/admin/preview/' + T.id, { section: b }); open('exam.html?id=' + encodeURIComponent(r.id), '_blank'); } catch (e) { toast(e.message, true); } } }, 'Try as a student')), h('div.ed', left, right));
   draw(); preview(); setStatus(); if (id === 'new') title.focus();
   return close;

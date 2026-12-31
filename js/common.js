@@ -71,6 +71,9 @@ function dialog(title, content, buttons) {
 }
 const confirmBox = (title, text, yes = 'Yes', danger) => dialog(title, h('p', text), [['Cancel', false], [yes, true, danger ? 'danger' : 'primary']]);
 const overallLabel = s => s && s.speaking && s.speaking.band != null ? 'Overall' : 'Overall, without Speaking';
+/* The two lists on the Question papers page. Papers saved before the lists existed are sorted by their name. */
+const PAPER_SECTIONS = [['qicu', 'QICU questions'], ['practice', 'Practice section']];
+const paperSection = t => PAPER_SECTIONS.some(([k]) => k === t.section) ? t.section : /^\s*qicu/i.test(t.title || '') ? 'qicu' : 'practice';
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const bandText = b => b == null ? '–' : Number(b).toFixed(1);
 const dateText = d => { if (!d) return ''; const x = new Date(d + 'T00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); };
