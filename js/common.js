@@ -38,7 +38,7 @@ function cleanHtml(html) {
       const st = (c.getAttribute('style') || '');
       const cls = c.className, q = c.getAttribute('data-q'), lb = c.getAttribute('data-label'), src = c.getAttribute('src') || '';
       const cs = c.getAttribute('colspan'), rs = c.getAttribute('rowspan');
-      const bold = c.tagName === 'SPAN' && /font-weight:\s*(bold|[6-9]00)/i.test(st), ital = c.tagName === 'SPAN' && /font-style:\s*italic/i.test(st), center = /text-align:\s*center/i.test(st) || c.getAttribute('align') === 'center';
+      const bold = c.tagName === 'SPAN' && /font-weight:\s*(bold|[6-9]00)/i.test(st), ital = c.tagName === 'SPAN' && /font-style:\s*italic/i.test(st), center = /text-align:\s*center/i.test(st) || c.getAttribute('align') === 'center' || (/(^|\s)center(\s|$)/.test(cls) && !/text-align/i.test(st));
       for (const a of [...c.attributes]) c.removeAttribute(a.name);
       if (!OK_TAGS.has(c.tagName)) { c.replaceWith(...c.childNodes); continue; }
       if (c.tagName === 'SPAN') {
@@ -48,13 +48,13 @@ function cleanHtml(html) {
         else c.replaceWith(...c.childNodes);
       } else if (c.tagName === 'IMG') { if (/^\/media\/[a-f0-9]+\.[a-z0-9]+$/.test(src)) { c.setAttribute('src', src); c.setAttribute('alt', ''); } else c.remove(); }
       else if (/^T[DH]$/.test(c.tagName)) { if (/^\d+$/.test(cs)) c.setAttribute('colspan', cs); if (/^\d+$/.test(rs)) c.setAttribute('rowspan', rs); }
-      if (center && /^(P|H\d|TD|TH|DIV)$/.test(c.tagName)) c.className = 'center';
+      if (center && /^(P|H\d|TD|TH|DIV|LI|UL|OL|BLOCKQUOTE)$/.test(c.tagName)) c.className = 'center';
     }
   };
   walk(doc.body);
   return doc.body.innerHTML;
 }
-// "center" is the only class that survives saving, so put it back as a style the cleaner understands
+// Centred lines are stored as a style and shown with the "center" class
 const forStorage = html => cleanHtml(html).replace(/ class="center"/g, ' style="text-align:center"');
 function toast(msg, bad) {
   let t = $('#toast'); if (!t) document.body.append(t = h('div#toast', { role: 'status' }));

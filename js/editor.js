@@ -16,11 +16,12 @@ const FORMAT_HELP = {
 
 function rte({ value, onchange, gap, tall, ph }) {
   const ce = h('div.ce', { contenteditable: 'true', class: tall ? 'tall' : '', 'data-ph': ph || '', role: 'textbox', 'aria-multiline': 'true', html: value || '' });
+  $$('.center', ce).forEach(x => { x.classList.remove('center'); x.style.textAlign = 'center'; }); // a style, so the Centre button can take it off again
   const out = () => onchange(forStorage(ce.innerHTML));
   const cmd = (c, v) => { ce.focus(); document.execCommand('styleWithCSS', false, false); document.execCommand(c, false, v); out(); };
   const b = (label, title, f, cls) => h('button', { type: 'button', title, class: cls || '', onmousedown: e => e.preventDefault(), onclick: f }, label);
   ce.addEventListener('input', out);
-  ce.addEventListener('paste', e => { const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain'); if (html) { e.preventDefault(); if (/<img/i.test(html)) toast('Pictures cannot be pasted. Use the Add picture button.', true); document.execCommand('insertHTML', false, cleanHtml(html)); } else if (text) { e.preventDefault(); document.execCommand('insertHTML', false, text.replace(/\r/g, '').split(/\n{2,}/).map(p => `<p>${Engine.esc(p).replace(/\n/g, '<br>')}</p>`).join('')); } out(); });
+  ce.addEventListener('paste', e => { const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain'); if (html) { e.preventDefault(); if (/<img/i.test(html)) toast('Pictures cannot be pasted. Use the Add picture button.', true); document.execCommand('insertHTML', false, forStorage(html)); } else if (text) { e.preventDefault(); document.execCommand('insertHTML', false, text.replace(/\r/g, '').split(/\n{2,}/).map(p => `<p>${Engine.esc(p).replace(/\n/g, '<br>')}</p>`).join('')); } out(); });
   const table = async () => {
     const r = h('input', { type: 'number', min: 1, max: 30, value: 3 }), c = h('input', { type: 'number', min: 1, max: 10, value: 3 }), sel = getSelection(), keep = sel.rangeCount && ce.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
     if (!await dialog('Insert a table', h('div.row', h('label.f', h('span', 'Rows'), r), h('label.f', h('span', 'Columns'), c)), [['Cancel', false], ['Insert', true]])) return;
@@ -28,7 +29,7 @@ function rte({ value, onchange, gap, tall, ph }) {
     document.execCommand('insertHTML', false, `<table>${`<tr>${'<td><br></td>'.repeat(+c.value || 1)}</tr>`.repeat(+r.value || 1)}</table><p><br></p>`); out();
   };
   return h('div.rte', h('div.tb', gap && b('[ Gap ]', 'Turn the selected answer into a gap', () => { ce.focus(); const t = String(getSelection()) || 'answer'; document.execCommand('insertText', false, `[${t.trim()}]`); out(); }, 'gapbtn'),
-    b(h('b', 'B'), 'Bold', () => cmd('bold')), b(h('i', 'I'), 'Italic', () => cmd('italic')), b('Heading', 'Heading', () => cmd('formatBlock', 'h3')), b('Text', 'Normal text', () => cmd('formatBlock', 'p')), b('• List', 'Bullet list', () => cmd('insertUnorderedList')), b('Centre', 'Centre the line', () => { const n = getSelection().anchorNode, p = n && (n.nodeType === 1 ? n : n.parentElement).closest('p,h2,h3,h4,td,th,div'); if (p && ce.contains(p) && p !== ce) { p.classList.toggle('center'); out(); } }), b('Table', 'Insert a table', table)), ce);
+    b(h('b', 'B'), 'Bold', () => cmd('bold')), b(h('i', 'I'), 'Italic', () => cmd('italic')), b('Heading', 'Heading', () => cmd('formatBlock', 'h3')), b('Text', 'Normal text', () => cmd('formatBlock', 'p')), b('• List', 'Bullet list', () => cmd('insertUnorderedList')), b('Centre', 'Centre the line. Click again to undo.', () => { ce.focus(); cmd(document.queryCommandState('justifyCenter') ? 'justifyLeft' : 'justifyCenter'); }), b('Table', 'Insert a table', table)), ce);
 }
 function field(label, input, hint) { return h('label.f', h('span', label), input, hint && h('small', hint)); }
 function choose(opts, value, on) { return h('select', { onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === value }, t))); }
