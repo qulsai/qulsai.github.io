@@ -149,7 +149,7 @@
   const closed = (w, au) => !!w && (w.submitted || now() > deadline(w, au) + GRACE * 1000);
 
   let AT = null; // the open attempt: { id, eid, uid, exam, info, content, works, preview, events }
-  const wpath = (sec, a = AT) => `exams/${a.eid}/work/${a.uid}_${sec}`;
+  const wpath = (sec, a = AT) => `${a.practice ? 'practice/' + a.practice : 'exams/' + a.eid}/work/${a.uid}_${sec}`;
   const hasAudio = () => AT.info.listening.audio.length > 0;
   const savePreview = () => { try { sessionStorage.setItem(AT.id, JSON.stringify(AT)); } catch (_) {} };
   const activeSec = () => AT.exam.sections.find(s => AT.works[s] && !closed(AT.works[s], hasAudio())) || null;
@@ -158,6 +158,7 @@
   async function me() { const s = sess('s'); if (!s) throw fail(401, 'You are signed out. Sign in again to continue.'); if (me.c && me.c._id === s.uid) return me.c; const d = await get('students/' + s.uid); if (!d || d.inactive) throw fail(401, 'This account is not active. Ask your teacher.'); return (me.c = d); }
   async function openAttempt(id) {
     if (id.startsWith('preview~')) { who = 'a'; let p = null; try { p = JSON.parse(sessionStorage.getItem(id) || localStorage.getItem(id)); localStorage.removeItem(id); } catch (_) {} if (!p) throw fail(404, 'This preview has ended. Start it again from the question paper.'); AT = p; savePreview(); return; }
+    if (id.startsWith('practice~')) return openPractice(id);
     const eid = id.split('~')[0], st = await me();
     const [exam, ...w] = await getMany([`exams/${eid}`, ...SECTIONS.map(s => `exams/${eid}/work/${st._id}_${s}`)]);
     if (!exam || (exam.batch !== '*' && exam.batch !== st.batch)) throw fail(404, 'Exam not found.');
@@ -166,10 +167,38 @@
     AT = { id, eid, uid: st._id, sid: st.sid, name: st.name, exam, works: Object.fromEntries(SECTIONS.map((s, i) => [s, workOf(w[i])])), info: same.info, content: same.content || {}, events: same.events || [], polled: Date.now() };
     AT.info = AT.info || J((await get(`exams/${eid}/papers/info`)).json);
   }
+  /* ---------- practice tests: a student starts them alone, as often as they like ---------- */
+  const progressPath = (u, tid) => `students/${u}/practice/${tid}`;
+  async function openPractice(id) {
+    const tid = id.split('~')[1], st = await me(), [pt, pr, ...w] = await getMany([`practice/${tid}`, progressPath(st._id, tid), ...SECTIONS.map(s => `practice/${tid}/work/${st._id}_${s}`)]);
+    if (!pt || !pr) throw fail(404, 'This practice test is not available any more.');
+    const same = AT && AT.id === id ? AT : {}, sections = pr.cur.split(',').filter(s => pt.sections.includes(s));
+    AT = { id, practice: tid, uid: st._id, sid: st.sid, name: st.name, progress: pr, exam: { title: pt.title, sections, limits: pt.limits, earlySubmit: true, expected: 0 }, works: Object.fromEntries(SECTIONS.map((s, i) => [s, workOf(w[i])])), info: J(pt.info), type: pt.type, content: same.content || {}, events: same.events || [], polled: Date.now() };
+    for (const s of sections) { const x = AT.works[s]; if (x && !x.submitted && closed(x, hasAudio())) await shut(s); } // the time ended while the page was closed
+  }
+  async function shut(sec, more = {}) { const w = AT.works[sec]; try { await commit([{ path: wpath(sec), mask: true, exists: true, stamp: ['savedAt', 'submittedAt'], data: { submitted: true, auto: true, ...more } }]); } catch (e) { if (!e.status) throw e; } w.submitted = true; }
+  /* Marks the finished practice sections. The database gives the answer key only after a section has been handed in. */
+  async function practiceResult() {
+    const a = AT, au = hasAudio(), secs = SECTIONS.filter(s => a.works[s] && closed(a.works[s], au)); if (!secs.length) throw fail(404, 'Finish a section first to see the result.');
+    const auto = secs.filter(s => s !== 'writing'), got = (await getMany([...secs.map(s => `practice/${a.practice}/papers/${s}`), ...auto.map(s => `practice/${a.practice}/keys/${s}`)])).map(d => d && J(d.json));
+    if (got.some(x => !x)) throw fail(410, 'This practice test is not available any more.');
+    const c = {}, t = { title: a.exam.title, type: a.type, listening: { audioMode: 'full', audio: au ? 'x' : '', audioDur: 0 }, writing: { parts: secs.includes('writing') ? got[secs.indexOf('writing')].parts : [] } };
+    auto.forEach((s, i) => { c[s] = { key: got[secs.length + i], parts: got[secs.indexOf(s)].parts }; }); compiled.set(t, c);
+    const L = { work: new Map(secs.map(s => [`${a.uid}_${s}`, { ...a.works[s], uid: a.uid, sid: a.sid, name: a.name }])), marks: new Map() };
+    const last = new Date(Math.max(...secs.map(s => a.works[s].startedAt))), day = new Date(last - last.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+    return { ...resultOf({ _id: 'practice', title: a.exam.title, date: day, sections: secs }, t, L, a.uid), practice: true };
+  }
+  /* When everything chosen is finished, the scores are remembered for the student's own page. */
+  async function settle() {
+    const a = AT, r = await practiceResult(), done = J(a.progress.done);
+    for (const s of a.exam.sections) done[s] = { at: a.works[s].startedAt, ...(s === 'writing' ? { words: r.writing.reduce((n, w) => n + Engine.words(w.answer), 0) } : r.scores[s]) };
+    const d = { cur: a.progress.cur, open: false, done: JSON.stringify(done), at: Math.round(now()) }; await commit([{ path: progressPath(a.uid, a.practice), data: d }]); a.progress = d;
+  }
   async function view() {
     const act = activeSec(), a = AT, w = a.works[act];
-    if (act && !a.preview && !a.content[act]) { const d = await get(`exams/${a.eid}/papers/${act}`); if (!d) throw fail(410, 'The question paper for this exam was deleted.'); a.content[act] = J(d.json); }
-    const v = { id: a.id, now: now(), title: a.exam.title, candidate: { id: a.sid, name: a.name }, type: a.info.type, preview: !!a.preview, order: a.exam.sections, active: act, next: nextSec(), finished: a.exam.sections.every(s => closed(a.works[s], hasAudio())), earlySubmit: !!a.exam.earlySubmit || !!a.preview, message: null, academy: site().academy, saveEvery: a.preview ? 3 : Math.max(30, Math.round((a.exam.expected || 0) * .75)), status: Object.fromEntries(a.exam.sections.map(s => [s, { started: !!a.works[s], submitted: closed(a.works[s], hasAudio()) }])), info: a.info };
+    if (a.practice && a.progress.open && a.exam.sections.every(s => closed(a.works[s], hasAudio()))) await settle().catch(() => {}); // tried again when the student opens the result
+    if (act && !a.preview && !a.content[act]) { const d = await get(`${a.practice ? 'practice/' + a.practice : 'exams/' + a.eid}/papers/${act}`); if (!d) throw fail(410, 'The question paper for this exam was deleted.'); a.content[act] = J(d.json); }
+    const v = { id: a.id, now: now(), title: a.exam.title, candidate: { id: a.sid, name: a.name }, type: a.info.type, preview: !!a.preview, practice: !!a.practice, order: a.exam.sections, active: act, next: nextSec(), finished: a.exam.sections.every(s => closed(a.works[s], hasAudio())), earlySubmit: !!a.exam.earlySubmit || !!a.preview, message: null, academy: site().academy, saveEvery: a.preview ? 3 : a.practice ? 90 : Math.max(30, Math.round((a.exam.expected || 0) * .75)), status: Object.fromEntries(a.exam.sections.map(s => [s, { started: !!a.works[s], submitted: closed(a.works[s], hasAudio()) }])), info: a.info };
     if (act) { v.section = { name: act, rev: w.rev, answers: w.answers, ui: w.ui, deadline: deadline(w, hasAudio()), audioEnded: w.audioEnd != null, extraSec: w.extraSec || 0, startedAt: w.startedAt }; v.content = a.content[act]; v.message = w.message ? J(w.message) : null; }
     return v;
   }
@@ -201,6 +230,7 @@
   }
   /* Work that arrives after closing time is kept apart for the teacher to accept. */
   async function late(sec, w, rev, answers) {
+    if (AT.practice) { if (!w.submitted) await shut(sec, rev > w.rev ? { answers, rev } : {}); return false; }
     if (!AT.preview && rev > w.rev && !(w.submitted && !w.auto) && answers !== JSON.stringify(w.answers)) try { await commit([{ path: `exams/${AT.eid}/late/${AT.uid}_${sec}`, exists: false, stamp: ['at'], data: { uid: AT.uid, sec, answers } }]); } catch (e) { if (!e.status) throw e; }
     w.submitted = true; return false;
   }
@@ -216,8 +246,8 @@
   let DB = null; // everything small is loaded once, then kept up to date here: this saves the free daily reads
   async function load(force) {
     if (DB && !force) return DB;
-    const [students, tests, exams] = await Promise.all([query('', 'students'), query('', 'tests', { select: ['title', 'type', 'section', 'updatedAt', 'sum'] }), query('', 'exams')]);
-    return (DB = { students: students.sort((a, b) => a.sid.localeCompare(b.sid)), tests: new Map(tests.map(t => [t._id, { id: t._id, title: t.title, type: t.type, section: paperSection(t), updatedAt: t.updatedAt, sum: J(t.sum), full: null }])), exams: exams.sort((a, b) => a.createdAt - b.createdAt), live: new Map() });
+    const [practice, students, tests, exams] = await Promise.all([query('', 'practice', { select: ['srcAt'] }), query('', 'students'), query('', 'tests', { select: ['title', 'type', 'section', 'updatedAt', 'sum'] }), query('', 'exams')]);
+    return (DB = { students: students.sort((a, b) => a.sid.localeCompare(b.sid)), tests: new Map(tests.map(t => [t._id, { id: t._id, title: t.title, type: t.type, section: paperSection(t), updatedAt: t.updatedAt, sum: J(t.sum), full: null }])), exams: exams.sort((a, b) => a.createdAt - b.createdAt), live: new Map(), practice: new Map(practice.map(x => [x._id, x.srcAt])) });
   }
   const uid = p => p + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(16).padStart(2, '0')).join('');
   const str = (s, n = 300) => String(s == null ? '' : s).slice(0, n);
@@ -251,6 +281,34 @@
   const bump = () => ({ path: 'public/now', data: { v: Math.round(now()) } }); // tells waiting students to look again
   async function patchExam(e, d) { const stamps = {}; for (const k in d) stamps[k] = k === 'openAt' && d[k] ? new Stamp(d[k]) : d[k]; await commit([{ path: 'exams/' + e._id, mask: true, data: { ...stamps, updatedAt: Math.round(now()) } }, ...(['open', 'openAt', 'released', 'earlySubmit'].some(k => k in d) ? [bump()] : [])]); Object.assign(e, d); }
 
+  /* Keeps the students' practice list the same as the Practice section. Runs each time a teacher page opens, and does only what changed. */
+  let syncing = false;
+  const tell = text => dispatchEvent(new CustomEvent('practice', { detail: window.practiceState = text }));
+  async function syncPractice() {
+    if (syncing) return; syncing = true; let did = 0;
+    try {
+      for (;;) { // looks again after each paper, because the teacher may add or change papers meanwhile
+        const D = DB; if (!D) break; const want = [...D.tests.values()].filter(t => t.section === 'practice'), gone = [...D.practice.keys()].find(id => !want.some(t => t.id === id)), todo = want.filter(t => D.practice.get(t.id) !== t.updatedAt);
+        if (gone) { await commit([...SECTIONS.flatMap(s => [{ del: `practice/${gone}/papers/${s}` }, { del: `practice/${gone}/keys/${s}` }]), { del: 'practice/' + gone }]); D.practice.delete(gone); did++; continue; }
+        if (!todo.length) break;
+        tell(`Getting practice tests ready for students: ${todo.length} left. Keep this page open.`); await sharePractice(todo[0], D); did++;
+      }
+      if (did) await commit([bump()]); tell('');
+    } catch (e) { tell('Some practice tests are not ready for students yet. Press Refresh to try again. ' + e.message); } finally { syncing = false; }
+  }
+  async function sharePractice(s, D) {
+    const srcAt = s.updatedAt, t = await fullTest(s.id), c = comp(t), info = infoOf(t), secs = s.sum.problems ? [] : SECTIONS.filter(x => x === 'writing' ? t.writing.parts.some(p => Engine.stripTags(p.html || '').trim() || p.image) : c[x].total && (x !== 'listening' || info.listening.audio.length));
+    if (secs.includes('listening')) for (const a of info.listening.audio) a.media = await lightAudio(a);
+    await commit([...SECTIONS.flatMap(x => secs.includes(x) ? [{ path: `practice/${s.id}/papers/${x}`, data: { json: JSON.stringify(contentOf(t, x)) } }, x === 'writing' ? { del: `practice/${s.id}/keys/${x}` } : { path: `practice/${s.id}/keys/${x}`, data: { json: JSON.stringify(c[x].key) } }] : [{ del: `practice/${s.id}/papers/${x}` }, { del: `practice/${s.id}/keys/${x}` }]),
+      { path: 'practice/' + s.id, data: { title: t.title, type: t.type, sections: secs, limits: limitsOf(t), info: JSON.stringify(info), srcAt } }], 60000);
+    D.practice.set(s.id, srcAt);
+  }
+  /* Practice recordings are used by many students, so a big one gets a smaller copy. This protects the free 10 GB a month. */
+  async function lightAudio(a) {
+    const m = await get('media/' + a.media); if (!m || !a.dur || m.size * 8 / a.dur < 40000) return a.media; if (m.light) return m.light;
+    const { blob } = await shrinkAudio(await mediaBlob(a.media)), name = await storeMedia(blob, 'mp3'); await commit([{ path: 'media/' + a.media, mask: true, data: { light: name } }]); return name;
+  }
+
   /* one exam, live: all work once, afterwards only what changed */
   async function liveOf(e) {
     let L = DB.live.get(e._id);
@@ -283,7 +341,7 @@
     if (e.released) await writeResults(e);
   }
   function resultOf(e, t, L, u) {
-    const c = comp(t), m = L.marks.get(u) || {}, w = works(L, u), st = DB.students.find(s => s._id === u) || {}, any = Object.values(w)[0] || {}, detail = {};
+    const c = comp(t), m = L.marks.get(u) || {}, w = works(L, u), st = (DB && DB.students.find(s => s._id === u)) || {}, any = Object.values(w)[0] || {}, detail = {};
     for (const s of ['listening', 'reading']) if (e.sections.includes(s)) {
       detail[s] = Engine.markSection(c[s].key, (w[s] || {}).answers, (m.overrides || {})[s]).detail;
       for (const p of c[s].parts) for (const g of p.groups) if (g.type === 'headings') for (const it of g.items) { const nm = k => { const o = g.options.find(o => o.k === k); return o ? `${k}. ${Engine.stripTags(o.t)}` : k; }, d = detail[s][it.q]; if (d) { d.given = d.given && nm(d.given); d.accept = d.accept.map(nm); } }
@@ -334,7 +392,19 @@
       out.push(r);
     }
     try { localStorage.setItem(key, JSON.stringify(done)); } catch (_) {}
-    return { student: { id: st.sid, name: st.name, batch: st.batch }, exams: out, now: now() };
+    return { student: { id: st.sid, name: st.name, batch: st.batch }, exams: out, practice: await practiceList(st), now: now() };
+  });
+  async function practiceList(st) {
+    let l, mine; try { [l, mine] = await Promise.all([query('', 'practice', { select: ['title', 'type', 'sections', 'info'] }), query('students/' + st._id, 'practice')]); } catch (e) { if (e.status === 403) return null; throw e; } // null: the new security rules are not in place yet
+    const M = new Map(mine.map(x => [x._id, x]));
+    return l.filter(t => t.sections.length).map(t => { const i = J(t.info), m = M.get(t._id) || {}; return { id: t._id, title: t.title, type: t.type, sections: t.sections, counts: { listening: i.listening.questions, reading: i.reading.questions, writing: i.writing.parts }, open: !!m.open, cur: m.open ? m.cur.split(',') : [], done: J(m.done) }; }).sort((a, b) => a.title.localeCompare(b.title, 'en', { numeric: true }));
+  }
+  on('POST', '/api/practice/:id/start', async (p, b) => {
+    const st = await me(), [t, old] = await getMany([`practice/${p.id}`, progressPath(st._id, p.id)]), secs = t ? SECTIONS.filter(s => t.sections.includes(s) && (b.sections || []).includes(s)) : [], id = 'practice~' + p.id;
+    if (!secs.length) throw fail(404, 'This practice test is not available any more.');
+    await commit([...secs.map(s => ({ del: `practice/${p.id}/work/${st._id}_${s}` })), { path: progressPath(st._id, p.id), data: { cur: secs.join(','), open: true, done: (old && old.done) || '{}', at: Math.round(now()) } }]);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(`qs-${id}-`)) localStorage.removeItem(k);
+    return { id };
   });
   on('GET', '/api/my-version', async () => { const d = await get('public/now'); return { v: d ? d.v : 0, now: now() }; });
   on('POST', '/api/exam/:id/enter', async p => { const st = await me(); await openAttempt(`${p.id}~${st._id}`); return { id: `${p.id}~${st._id}` }; });
@@ -346,11 +416,12 @@
   on('POST', '/api/attempt/:id/ping', async (p, b) => {
     AT.events.push(...(b.events || [])); if (AT.preview) return pulse();
     if (navigator.onLine === false) throw fail(0, 'No internet connection.');
-    if (Date.now() - AT.polled > 45000) { const s = activeSec() || AT.exam.sections.find(s => AT.works[s] && !AT.works[s].submitted); if (s) { const mine = AT.works[s], n = await reload(s); if (mine.rev > n.rev) Object.assign(n, { rev: mine.rev, answers: mine.answers, ui: mine.ui }); } }
+    if (!AT.practice && Date.now() - AT.polled > 45000) { const s = activeSec() || AT.exam.sections.find(s => AT.works[s] && !AT.works[s].submitted); if (s) { const mine = AT.works[s], n = await reload(s); if (mine.rev > n.rev) Object.assign(n, { rev: mine.rev, answers: mine.answers, ui: mine.ui }); } }
     return pulse();
   });
   on('GET', '/api/attempt/:id/result', async p => {
     if (p.id.startsWith('preview~')) { await openAttempt(p.id); await load(); const t = await fullTest(AT.testId), L = { work: new Map(Object.entries(AT.works).filter(([, w]) => w).map(([s, w]) => ['preview_' + s, { ...w, uid: 'preview', name: 'Teacher preview', sid: 'preview' }])), marks: new Map() }; return resultOf({ ...AT.exam, _id: 'preview' }, t, L, 'preview'); }
+    if (p.id.startsWith('practice~')) { await openAttempt(p.id); if (AT.progress.open && AT.exam.sections.every(s => closed(AT.works[s], hasAudio()))) await settle().catch(() => {}); return practiceResult(); }
     const [eid, u] = p.id.split('~'); let d; try { d = await get(`exams/${eid}/results/${u}`); } catch (e) { throw e.status === 403 ? fail(403, 'Your teacher has not released this result yet.') : e; }
     if (!d) throw fail(404, 'There is no result for this exam yet.'); return J(d.json);
   });
@@ -359,7 +430,8 @@
   const summary = t => ({ id: t.id, title: t.title, type: t.type, section: t.section, updatedAt: t.updatedAt, ...t.sum, used: DB.exams.filter(e => e.testId === t.id).length });
   const pub = s => ({ id: s.sid, name: s.name, batch: s.batch, phone: s.phone || '', location: s.location || '', inactive: !!s.inactive });
   const exOut = e => ({ id: e._id, testId: e.testId, title: e.title, date: e.date, batch: e.batch, sections: e.sections, open: !!isOpen(e), openAt: isOpen(e) ? null : e.openAt, released: !!e.released, earlySubmit: !!e.earlySubmit, createdAt: e.createdAt, testTitle: (DB.tests.get(e.testId) || {}).title || '(deleted)', started: e.started || 0, finished: e.finished || 0, toMark: e.toMark || 0, expected: inBatch(e).length });
-  admin('GET', '/overview', async () => ({ now: now(), settings: site(), addresses: [{ url: new URL('./', location.href).href.replace(/#.*$/, '') }], students: DB.students.map(pub), tests: [...DB.tests.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt), exams: DB.exams.map(exOut).reverse() }));
+  admin('GET', '/rules', async () => { const r = await fetch('firestore.rules', { cache: 'no-cache' }); if (!r.ok) throw fail(404, 'The rules file was not found.'); return { text: (await r.text()).replace('TEACHER_EMAIL', sess('a').email.toLowerCase()) }; });
+  admin('GET', '/overview', async () => (syncPractice(), { now: now(), settings: site(), addresses: [{ url: new URL('./', location.href).href.replace(/#.*$/, '') }], students: DB.students.map(pub), tests: [...DB.tests.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt), exams: DB.exams.map(exOut).reverse() }));
   admin('POST', '/refresh', async () => { await load(true); return { ok: true }; });
   admin('POST', '/settings', async (p, b) => {
     if (b.password) { if (b.password.length < 8) throw fail(400, 'Use at least 8 characters.'); const s = await signIn(sess('a').email, b.oldPassword); await auth('update', { password: b.password, returnSecureToken: true }, s.token); setSess('a', await signIn(s.email, b.password)); return { ok: true }; }
@@ -387,7 +459,7 @@
   admin('DELETE', '/student/:id', async p => {
     const s = student(p.id); for (const e of DB.exams.filter(e => e.started)) if ((await sumOf(e))[s._id]) throw fail(409, 'This student has exam results. Turn the account off instead, so the results stay.');
     try { const a = await signIn(mail(s.sid), s.pin); await auth('delete', {}, a.token); } catch (e) { if (!e.status) throw e; }
-    await commit([{ del: 'students/' + s._id }]); DB.students = DB.students.filter(x => x !== s); return { ok: true };
+    const pr = await query('students/' + s._id, 'practice', { select: ['at'] }); await commit([...pr.flatMap(x => [{ del: x._path }, ...SECTIONS.map(k => ({ del: `practice/${x._id}/work/${s._id}_${k}` }))]), { del: 'students/' + s._id }]); DB.students = DB.students.filter(x => x !== s); return { ok: true };
   });
   async function sumOf(e) { if (e.sumJson == null) { const d = await get(`exams/${e._id}/private/summary`); e.sumJson = d ? d.json : '{}'; } return J(e.sumJson); }
 
@@ -471,7 +543,12 @@
       await no('A student cannot add time later', () => commit([{ path: `exams/${eid}/work/${u}_reading`, mask: true, stamp: ['savedAt'], data: { limitSec: 9000, rev: 2 } }])); await no('A student cannot see another student’s work', () => get(`exams/${eid}/work/other_reading`)); await no('A student cannot change another student’s work', () => commit([{ path: `exams/${eid}/work/other_reading`, mask: true, stamp: ['savedAt'], data: { answers: '{}', rev: 5 } }]));
       await no('A student cannot see marks', () => get(`exams/${eid}/marks/${u}`)); await no('A student cannot see a result before release', () => get(`exams/${eid}/results/${u}`)); await commit([{ path: 'exams/' + eid, mask: true, data: { released: true } }]); await yes('A student can see a released result', () => get(`exams/${eid}/results/${u}`));
       await yes('A student can hand in', () => commit([{ path: `exams/${eid}/work/${u}_reading`, mask: true, stamp: ['savedAt', 'submittedAt'], data: { submitted: true, auto: false, rev: 3 } }])); await no('A student cannot change answers after handing in', () => commit([{ path: `exams/${eid}/work/${u}_reading`, mask: true, stamp: ['savedAt'], data: { answers: '{}', rev: 4 } }]));
-    } finally { who = keep; old ? box.setItem('qs-auth-s', old) : box.removeItem('qs-auth-s'); await commit([...[`work/${u}_reading`, 'work/other_reading', 'papers/reading', `results/${u}`, `marks/${u}`].map(x => ({ del: `exams/${eid}/${x}` })), { del: 'exams/' + eid }, { del: 'students/' + u }]).catch(() => {}); await auth('delete', {}, d.idToken).catch(() => {}); }
+      const pw = (x = {}) => ({ ...mk(x), path: `practice/${eid}/work/${u}_reading` });
+      await commit([{ path: 'practice/' + eid, data: { title: 'check', sections: [], limits: { reading: 60 }, info: '{}', srcAt: 0 } }, { path: `practice/${eid}/keys/reading`, data: { json: '{}' } }, { path: `practice/${eid}/work/other_reading`, data: { uid: 'other', submitted: false } }]);
+      await yes('A student can see the practice tests', () => query('', 'practice', { select: ['title'] })); await no('A student cannot change a practice test', () => commit([{ path: 'practice/' + eid, mask: true, data: { title: 'x' } }])); await no('A student cannot open practice answers before starting', () => get(`practice/${eid}/keys/reading`));
+      await yes('A student can start a practice test', () => commit([pw()])); await no('A student cannot open practice answers before finishing', () => get(`practice/${eid}/keys/reading`)); await no('A student cannot see another student’s practice', () => get(`practice/${eid}/work/other_reading`));
+      await yes('A student can finish a practice test', () => commit([{ path: `practice/${eid}/work/${u}_reading`, mask: true, stamp: ['savedAt', 'submittedAt'], data: { submitted: true, rev: 1 } }])); await yes('A student can open practice answers after finishing', () => get(`practice/${eid}/keys/reading`)); await yes('A student can keep their practice scores', () => commit([{ path: `students/${u}/practice/${eid}`, data: { cur: 'reading', open: false, done: '{}', at: 0 } }]));
+    } finally { who = keep; old ? box.setItem('qs-auth-s', old) : box.removeItem('qs-auth-s'); await commit([...[`work/${u}_reading`, 'work/other_reading', 'papers/reading', `results/${u}`, `marks/${u}`].map(x => ({ del: `exams/${eid}/${x}` })), { del: 'exams/' + eid }, { del: `practice/${eid}/keys/reading` }, { del: `practice/${eid}/work/${u}_reading` }, { del: `practice/${eid}/work/other_reading` }, { del: 'practice/' + eid }, { del: `students/${u}/practice/${eid}` }, { del: 'students/' + u }]).catch(() => {}); await auth('delete', {}, d.idToken).catch(() => {}); }
     return { tests: out };
   });
 

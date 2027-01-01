@@ -1,0 +1,138 @@
+rules_version = '2';
+// Qul'Sai exam site. Change the e-mail address in teacher() to the teacher account you made in Firebase Authentication.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function teacher() {
+      return request.auth != null && request.auth.token.email == 'TEACHER_EMAIL';
+    }
+    function me() {
+      return get(/databases/$(db)/documents/students/$(request.auth.uid)).data;
+    }
+    function student() {
+      return request.auth != null
+        && exists(/databases/$(db)/documents/students/$(request.auth.uid))
+        && me().inactive == false;
+    }
+    function exam(eid) {
+      return get(/databases/$(db)/documents/exams/$(eid)).data;
+    }
+    function isOpen(x) {
+      return x.open == true || (x.openAt != null && request.time >= x.openAt);
+    }
+    function hasWork(eid, sec) {
+      return exists(/databases/$(db)/documents/exams/$(eid)/work/$(request.auth.uid + '_' + sec));
+    }
+
+    // The teacher account can do everything. Everyone else only what is written below.
+    match /{document=**} {
+      allow read, write: if teacher();
+    }
+    match /public/{id} {
+      allow get: if true;
+    }
+    match /students/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+
+      // A student's own practice scores. They are only for the student, so they may write them.
+      match /practice/{tid} {
+        allow read: if request.auth != null && request.auth.uid == uid && student();
+        allow create, update: if request.auth != null && request.auth.uid == uid && student()
+          && request.resource.data.keys().hasOnly(['cur', 'open', 'done', 'at'])
+          && request.resource.data.cur is string && request.resource.data.cur.size() < 60
+          && request.resource.data.done is string && request.resource.data.done.size() < 3000;
+      }
+    }
+    // Practice tests: open to every active student at any time. Answers can be read only after that section is finished.
+    match /practice/{tid} {
+      function myWork(sec) {
+        return get(/databases/$(db)/documents/practice/$(tid)/work/$(request.auth.uid + '_' + sec)).data;
+      }
+      function over(w) {
+        return w.submitted == true || request.time > w.startedAt + duration.value(w.limitSec, 's');
+      }
+      allow read: if student();
+      match /papers/{sec} {
+        allow get: if student();
+      }
+      match /keys/{sec} {
+        allow get: if student() && over(myWork(sec));
+      }
+      match /work/{wid} {
+        function own() {
+          return request.auth != null && wid.split('_')[0] == request.auth.uid && student();
+        }
+        function small(d) {
+          return d.answers is string && d.answers.size() < 300000 && d.ui is string && d.ui.size() < 300000
+            && d.events is list && d.events.size() <= 400 && d.rev is int && d.savedAt == request.time;
+        }
+        allow get, delete: if own();
+        allow create: if own()
+          && wid == request.auth.uid + '_' + request.resource.data.sec
+          && request.resource.data.keys().hasOnly(['sec', 'uid', 'sid', 'name', 'limitSec', 'extraSec', 'submitted', 'auto', 'rev', 'answers', 'ui', 'events', 'left', 'audioEnd', 'startedAt', 'savedAt'])
+          && request.resource.data.startedAt == request.time
+          && request.resource.data.submitted == false && request.resource.data.extraSec == 0
+          && small(request.resource.data)
+          && request.resource.data.limitSec is int
+          && request.resource.data.limitSec <= get(/databases/$(db)/documents/practice/$(tid)).data.limits[request.resource.data.sec];
+        allow update: if own()
+          && resource.data.submitted == false
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers', 'ui', 'rev', 'savedAt', 'events', 'left', 'audioEnd', 'submitted', 'submittedAt', 'auto'])
+          && request.time < resource.data.startedAt + duration.value(resource.data.limitSec + 120, 's')
+          && small(request.resource.data);
+      }
+    }
+    match /media/{name} {
+      allow get: if student();
+      match /p/{n} {
+        allow get: if student();
+      }
+    }
+    match /exams/{eid} {
+      allow read: if student();
+
+      match /papers/{part} {
+        allow get: if request.auth != null && (
+          (part == 'info' && ((student() && isOpen(exam(eid))) || hasWork(eid, 'listening') || hasWork(eid, 'reading') || hasWork(eid, 'writing')))
+          || (part != 'info' && hasWork(eid, part)));
+      }
+      match /results/{uid} {
+        allow get: if request.auth != null && request.auth.uid == uid && exam(eid).released == true;
+      }
+      match /work/{wid} {
+        function mine() {
+          return request.auth != null && wid.split('_')[0] == request.auth.uid;
+        }
+        function fits(d) {
+          return d.answers is string && d.answers.size() < 300000 && d.ui is string && d.ui.size() < 300000
+            && d.events is list && d.events.size() <= 400 && d.rev is int && d.savedAt == request.time;
+        }
+        function mayStart(d, x) {
+          return isOpen(x) && (x.batch == '*' || x.batch == me().batch) && d.sec in x.sections && d.limitSec <= x.limits[d.sec];
+        }
+        allow get: if mine();
+        allow create: if mine() && student()
+          && wid == request.auth.uid + '_' + request.resource.data.sec
+          && request.resource.data.keys().hasOnly(['sec', 'uid', 'sid', 'name', 'limitSec', 'extraSec', 'submitted', 'auto', 'rev', 'answers', 'ui', 'events', 'left', 'audioEnd', 'startedAt', 'savedAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.startedAt == request.time
+          && request.resource.data.submitted == false && request.resource.data.extraSec == 0
+          && fits(request.resource.data)
+          && mayStart(request.resource.data, exam(eid));
+        allow update: if mine()
+          && resource.data.submitted == false
+          && request.time < resource.data.startedAt + duration.value(resource.data.limitSec + 120, 's')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers', 'ui', 'rev', 'savedAt', 'events', 'left', 'audioEnd', 'submitted', 'submittedAt', 'auto'])
+          && request.resource.data.rev >= resource.data.rev
+          && fits(request.resource.data);
+      }
+      // Answers that arrive after closing time. The teacher decides whether to accept them.
+      match /late/{wid} {
+        allow create: if request.auth != null && wid.split('_')[0] == request.auth.uid
+          && exists(/databases/$(db)/documents/exams/$(eid)/work/$(wid))
+          && request.resource.data.keys().hasOnly(['uid', 'sec', 'answers', 'at'])
+          && request.resource.data.answers is string && request.resource.data.answers.size() < 300000
+          && request.resource.data.at == request.time;
+      }
+    }
+  }
+}

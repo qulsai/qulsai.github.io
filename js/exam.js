@@ -89,7 +89,7 @@
     screen(SEC[s], [h('h2', 'Instructions to candidates'), h('ul', rules.map(r => h('li', r))), h('p', 'Your answers are saved automatically. Do not start until your teacher tells you.'), note], 'Start test', go);
   }
   function finished() {
-    fill(app, h('div.screen', h('main.card', steps(), h('h1', 'This is the end of the test'), h('p', 'All your answers have been saved. You will see your results here after your teacher releases them.'), h('div.row', h('span'), h('a.btn.primary', { href: A.preview ? `result.html?id=${encodeURIComponent(id)}` : './' }, A.preview ? 'See preview result' : 'Finish')))));
+    fill(app, h('div.screen', h('main.card', steps(), h('h1', 'This is the end of the test'), h('p', A.practice ? 'All your answers have been saved. Listening and Reading are marked now. Show your Writing to your teacher.' : 'All your answers have been saved. You will see your results here after your teacher releases them.'), h('div.row', h('span'), h('a.btn.primary', { href: A.preview || A.practice ? `result.html?id=${encodeURIComponent(id)}` : './' }, A.preview ? 'See preview result' : A.practice ? 'See my result' : 'Finish')))));
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
   function fullscreen() { const d = document.documentElement; if (!A.preview && d.requestFullscreen && !document.fullscreenElement) d.requestFullscreen().catch(() => {}); }
