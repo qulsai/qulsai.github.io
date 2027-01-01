@@ -62,7 +62,7 @@ function QuestionView(content, ctx) {
     const box = h('section.group', { 'data-gid': g.gid });
     box.append(h('h3.gh', range(g.from, g.to)));
     if (g.instructions) box.append(h('div.ins', { html: g.instructions }));
-    if (g.title) box.append(h('h4.gt', g.title));
+    if (g.title) box.append(h('h4.gt', { class: g.titleCenter ? 'center' : '' }, g.title));
     if (g.image) box.append(h('img.gimg', { src: '/media/' + g.image, alt: 'Picture for these questions' }));
     if (g.type === 'gap') {
       const body = h('div.gapbody', { html: g.html });
@@ -102,7 +102,7 @@ function QuestionView(content, ctx) {
     },
     /* Call after questions(part), because heading gaps belong to a question group. */
     passage(part) {
-      const el = h('div.passage', part.title && h('h2.ptitle', part.title), part.intro && h('p.pintro', part.intro), h('div.ptext', { html: part.html }));
+      const el = h('div.passage', part.title && h('h2.ptitle', { class: part.titleCenter ? 'center' : '' }, part.title), part.intro && h('p.pintro', part.intro), h('div.ptext', { html: part.html }));
       $$('.plabel', el).forEach(s => {
         const L = s.dataset.label;
         let hit = null;

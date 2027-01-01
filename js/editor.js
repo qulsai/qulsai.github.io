@@ -32,6 +32,13 @@ function rte({ value, onchange, gap, tall, ph }) {
     b(h('b', 'B'), 'Bold', () => cmd('bold')), b(h('i', 'I'), 'Italic', () => cmd('italic')), b('Heading', 'Heading', () => cmd('formatBlock', 'h3')), b('Text', 'Normal text', () => cmd('formatBlock', 'p')), b('• List', 'Bullet list', () => cmd('insertUnorderedList')), b('Centre', 'Centre the line. Click again to undo.', () => { ce.focus(); cmd(document.queryCommandState('justifyCenter') ? 'justifyLeft' : 'justifyCenter'); }), b('Table', 'Insert a table', table)), ce);
 }
 function field(label, input, hint) { return h('label.f', h('span', label), input, hint && h('small', hint)); }
+/* A title box with its own Centre button */
+function titleBox(label, o, touch) {
+  const inp = h('input', { type: 'text', value: o.title || '', 'aria-label': label, oninput: e => { o.title = e.target.value; touch(); } });
+  const btn = h('button', { type: 'button', title: 'Centre the title. Click again to undo.', onclick: () => { o.titleCenter = !o.titleCenter; paint(); touch(); } }, 'Centre');
+  const paint = () => { inp.style.textAlign = o.titleCenter ? 'center' : ''; btn.setAttribute('aria-pressed', !!o.titleCenter); };
+  paint(); return h('div.f', { style: 'margin-bottom:.9em' }, h('b', label), h('div.rte', h('div.tb', btn), inp));
+}
 function choose(opts, value, on) { return h('select', { onchange: e => on(e.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === value }, t))); }
 
 function blankTest() {
@@ -90,7 +97,7 @@ async function openEditor(app, id, leave) {
       h('button.btn.small', { type: 'button', onclick: async () => { if (await confirmBox('Delete this question group?', 'Its questions and answers will be removed from the test.', 'Delete', true)) { p.groups.splice(i, 1); touch(); draw(); } } }, 'Delete')),
     field('Question type', choose(Object.entries(Engine.TYPES).filter(([k]) => sec === 'reading' || !['tfng', 'ynng', 'headings'].includes(k)), g.type, v => { if (!g.instructions || g.instructions === Engine.DEFAULT_INSTRUCTIONS[g.type]) g.instructions = Engine.DEFAULT_INSTRUCTIONS[v]; g.type = v; touch(); draw(); })),
     h('div.f', { style: 'margin-bottom:.9em' }, h('b', 'Instructions'), rte({ value: g.instructions, onchange: v => { g.instructions = v; touch(); } })),
-    g.type === 'gap' && field('Title above the questions (optional)', h('input', { type: 'text', value: g.title || '', oninput: e => { g.title = e.target.value; touch(); } })),
+    g.type === 'gap' && titleBox('Title above the questions (optional)', g, touch),
     ['gap', 'match'].includes(g.type) && picture(g),
     h('b', 'Questions and answers'), h('p.hint', { style: 'margin:.2em 0' }, help), h('details', h('summary', 'Show an example'), h('pre.eg', eg)),
     g.type === 'gap' ? rte({ value: g.html, gap: true, tall: true, ph: 'Paste the questions here. Put each answer in [square brackets].', onchange: v => { g.html = v; touch(); } }) : ta('text', ['mcq', 'multi'].includes(g.type) ? 12 : 7, eg),
@@ -117,7 +124,7 @@ async function openEditor(app, id, leave) {
         h('div.row', field('Suggested minutes', h('input', { type: 'number', value: p.time, oninput: e => { p.time = +e.target.value; touch(); } })), field('Minimum words', h('input', { type: 'number', value: p.minWords, oninput: e => { p.minWords = +e.target.value; touch(); } })))));
     } else if (p) {
       if (sec === 'listening' && S.audioMode === 'parts') kids.push(h('section.panel', audio(p, `Audio for part ${part + 1}`)));
-      if (sec === 'reading') kids.push(h('section.panel', field('Passage title', h('input', { type: 'text', style: 'width:100%', value: p.title, oninput: e => { p.title = e.target.value; touch(); } })), h('b', 'Passage'), rte({ value: p.html, tall: true, ph: 'Paste the passage here from Word or a web page.', onchange: v => { p.html = v; touch(); } })));
+      if (sec === 'reading') kids.push(h('section.panel', titleBox('Passage title', p, touch), h('b', 'Passage'), rte({ value: p.html, tall: true, ph: 'Paste the passage here from Word or a web page.', onchange: v => { p.html = v; touch(); } })));
       p.groups.forEach((g, i) => kids.push(groupBox(p, g, i)));
       kids.push(h('button.btn.primary', { type: 'button', onclick: () => { p.groups.push({ type: 'gap', title: '', instructions: Engine.DEFAULT_INSTRUCTIONS.gap, image: '', html: '', text: '', options: '', reuse: false, display: 'drag' }); touch(); draw(); left.lastElementChild.scrollIntoView(); } }, 'Add question group'));
     }

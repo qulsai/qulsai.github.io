@@ -131,7 +131,7 @@
       const groups = (p.groups || []).map((g, gi) => {
         const from = n + 1;
         const gid = `p${pi}g${gi}`;
-        const out = { gid, type: g.type, title: g.title || '', instructions: g.instructions || '', image: g.image || '', items: [], options: [], reuse: !!g.reuse, display: g.display || 'drag' };
+        const out = { gid, type: g.type, title: g.title || '', titleCenter: !!g.titleCenter, instructions: g.instructions || '', image: g.image || '', items: [], options: [], reuse: !!g.reuse, display: g.display || 'drag' };
         const missing = q => problems.push(`${where()}, question ${q}: no valid answer set`);
         if (g.type === 'gap') {
           out.options = parseOptions(g.options, 'A');
@@ -193,7 +193,7 @@
         return out;
       });
       return {
-        title: p.title || '', intro: p.intro || '', groups, from: first, to: n,
+        title: p.title || '', titleCenter: !!p.titleCenter, intro: p.intro || '', groups, from: first, to: n,
         html: kind === 'reading' ? String(p.html || '').replace(/\{([A-Z])\}\s*/g, '<span class="plabel" data-label="$1"></span>') : ''
       };
     });
