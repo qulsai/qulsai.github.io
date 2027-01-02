@@ -78,3 +78,10 @@ const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const bandText = b => b == null ? '–' : Number(b).toFixed(1);
 const dateText = d => { if (!d) return ''; const x = new Date(d + 'T00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); };
 const download = (name, text, type) => { const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name.replace(/[^\w. -]/g, '').trim() || 'file' }); document.body.append(a); a.click(); a.remove(); };
+
+/* A phone number in one form, however it is typed: +880 1712-345678, 1712345678 and 01712 345678 are the same. Empty if it is not a phone number. */
+const phoneKey = v => {
+  let d = String(v || '').replace(/[০-৯]/g, c => c.charCodeAt(0) - 0x9E6).replace(/\D/g, '').replace(/^00/, '');
+  if (/^8801\d{9}$/.test(d)) d = d.slice(2); else if (/^1\d{9}$/.test(d)) d = '0' + d; // Excel drops the first 0
+  return d.length >= 7 && d.length <= 15 ? d : '';
+};

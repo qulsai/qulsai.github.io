@@ -251,7 +251,6 @@
   }
   const uid = p => p + [...crypto.getRandomValues(new Uint8Array(6))].map(x => x.toString(16).padStart(2, '0')).join('');
   const str = (s, n = 300) => String(s == null ? '' : s).slice(0, n);
-  const newPin = () => { let s = ''; while (s.length < 8) { const x = crypto.getRandomValues(new Uint8Array(1))[0]; if (x < 250) s += x % 10; } return s; };
   const mail = sid => `${sid}@${DOMAIN}`;
   const findExam = id => { const e = DB.exams.find(x => x._id === id); if (!e) throw fail(404, 'Exam not found.'); return e; };
   async function fullTest(id) { const t = DB.tests.get(id); if (!t) throw fail(404, 'The question paper was deleted.'); if (!t.full) { const d = await get('tests/' + id); if (!d) throw fail(404, 'Test not found.'); t.full = { ...J(d.json), id }; } t.full.section = t.section; return t.full; }
@@ -357,6 +356,41 @@
   const split = id => { const [eid, u] = id.split('~'); return { e: findExam(eid), u }; };
   const store2 = (e, u, s, d) => commit([{ path: `exams/${e._id}/work/${u}_${s}`, mask: true, stamp: ['savedAt'], data: d }]);
 
+  /* Students sign in with their name and phone number. Each account keeps its own hidden code (sid), and a small record under the name leads to it.
+     Two students may have the same name: then the phone number decides. */
+  const nameKey = async name => { const n = String(name || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu, ''); return n && [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(n)))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32); };
+  async function sidsFor(name) {
+    const k = await nameKey(name); if (!k) return []; let r;
+    try { r = await fetch(`${FS}${ROOT}/public/login-${k}?key=${CFG.apiKey}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) }); } catch (_) { throw fail(0, 'No internet connection.'); }
+    return r.ok ? obj((await r.json()).fields).sids || [] : [];
+  }
+  async function setPassword(s, pw) {
+    let old = null, err = null; for (const p of [s.pin, s.nextPin, pw]) if (p && !old) try { old = await signIn(mail(s.sid), p); } catch (e) { if (!e.status) throw e; err = e; }
+    if (!old) throw fail(409, `The password of ${s.name} could not be changed. ${err ? err.message : ''}`);
+    await commit([{ path: 'students/' + s._id, mask: true, data: { nextPin: pw } }]); await auth('update', { password: pw, returnSecureToken: true }, old.token); // the new one is noted first, so a break here loses nothing
+    await commit([{ path: 'students/' + s._id, mask: true, data: { pin: pw, nextPin: null } }]); s.pin = pw; s.nextPin = null;
+  }
+  /* Writes the name records again for these keys. */
+  async function writeNames(keys, s) {
+    const all = await Promise.all(DB.students.map(async x => [await nameKey(x.name), x.sid])), w = [...new Set(keys)].filter(Boolean).map(k => { const sids = all.filter(x => x[0] === k).map(x => x[1]); return sids.length ? { path: 'public/login-' + k, data: { sids } } : { del: 'public/login-' + k }; });
+    if (s) w.push({ path: 'students/' + s._id, mask: true, data: { lk: await nameKey(s.name) } }); await commit(w); if (s) s.lk = await nameKey(s.name);
+  }
+  const wantsPassword = s => { const p = phoneKey(s.phone); return !!p && p !== s.pin; };
+  const twin = (name, phone, not) => Promise.all(DB.students.filter(x => x !== not && phoneKey(x.phone) === phoneKey(phone)).map(async x => await nameKey(x.name) === await nameKey(name) && x)).then(l => l.find(Boolean));
+  let moving = false;
+  const say = text => dispatchEvent(new CustomEvent('logins', { detail: window.loginState = text }));
+  /* Moves older accounts (ID and PIN) to name and phone number. Passwords wait while an exam is open, so nobody is signed out in the middle of one. */
+  async function syncLogins() {
+    if (moving) return; moving = true; const bad = [];
+    try {
+      for (const s of [...DB.students]) { if (s.lk !== await nameKey(s.name)) await writeNames([s.lk, await nameKey(s.name)], s); }
+      const todo = DB.students.filter(wantsPassword), busy = DB.exams.some(isOpen);
+      if (todo.length && busy) return say(`${todo.length} student${todo.length > 1 ? 's' : ''} will get the phone number as password when no exam is open. Close the exam, then press Refresh.`);
+      for (const [i, s] of todo.entries()) { say(`Changing passwords to phone numbers: ${i + 1} of ${todo.length}. Keep this page open.`); try { await setPassword(s, phoneKey(s.phone)); } catch (e) { if (!e.status) throw e; bad.push(s.name); } }
+      say(bad.length ? `The password could not be changed for: ${bad.join(', ')}. Press Refresh to try again.` : '');
+    } catch (e) { say('Student sign-in is not fully ready. Press Refresh to try again. ' + e.message); } finally { moving = false; }
+  }
+
   async function studentAccount(sid, pin) {
     try { const d = await auth('signUp', { email: mail(sid), password: pin, returnSecureToken: true }); return d.localId; } catch (e) { if (e.status) e.message = e.reason === 'EMAIL_EXISTS' ? 'exists' : AUTH_TEXT[e.reason] || `Firebase did not create the account (${e.reason}).`; throw e; }
   }
@@ -368,7 +402,11 @@
   on('GET', '/api/public', async () => ({ ...(await loadSite()), admin: !!sess('a'), student: !!sess('s') }));
   on('POST', '/api/login', async (p, b) => {
     if (b.role === 'admin') { const s = await signIn(b.id.trim(), b.password); setSess('a', s); try { await query('', 'students', { limit: 1 }); } catch (e) { setSess('a', null); throw e.status === 403 ? fail(403, 'This account is not the teacher account in the Firebase security rules.') : e; } DB = null; return { ok: true }; }
-    setSess('s', await signIn(mail(str(b.id, 40).toLowerCase().replace(/[^a-z0-9-]/g, '') || 'x'), String(b.password).trim())); me.c = null;
+    const typed = String(b.password).trim(), pws = [...new Set([phoneKey(typed), typed])].filter(x => x.length >= 6), sids = await sidsFor(b.id); let s = null, why = null;
+    if (!sids.length) sids.push(str(b.id, 40).toLowerCase().replace(/[^a-z0-9-]/g, '') || 'x'); // the old kind of ID still works
+    for (const sid of sids.slice(0, 8)) { for (const pw of pws) { try { s = await signIn(mail(sid), pw); break; } catch (e) { if (!e.status) throw e; why = e; } } if (s) break; }
+    if (!s) throw fail(401, why && /TOO_MANY|DISABLED/.test(why.reason) ? why.message : 'The name or phone number is not correct. Check them and try again.');
+    setSess('s', s); me.c = null;
     try { await me(); } catch (e) { setSess('s', null); throw e; } return { ok: true };
   });
   on('POST', '/api/logout', async (p, b) => { setSess(b.role === 'admin' ? 'a' : 's', null); me.c = null; DB = null; return { ok: true }; });
@@ -428,10 +466,10 @@
 
   const admin = (m, p, f) => on(m, '/api/admin' + p, f, true);
   const summary = t => ({ id: t.id, title: t.title, type: t.type, section: t.section, updatedAt: t.updatedAt, ...t.sum, used: DB.exams.filter(e => e.testId === t.id).length });
-  const pub = s => ({ id: s.sid, name: s.name, batch: s.batch, phone: s.phone || '', location: s.location || '', inactive: !!s.inactive });
+  const pub = s => ({ noPhone: !phoneKey(s.phone), id: s.sid, name: s.name, batch: s.batch, phone: s.phone || '', location: s.location || '', inactive: !!s.inactive });
   const exOut = e => ({ id: e._id, testId: e.testId, title: e.title, date: e.date, batch: e.batch, sections: e.sections, open: !!isOpen(e), openAt: isOpen(e) ? null : e.openAt, released: !!e.released, earlySubmit: !!e.earlySubmit, createdAt: e.createdAt, testTitle: (DB.tests.get(e.testId) || {}).title || '(deleted)', started: e.started || 0, finished: e.finished || 0, toMark: e.toMark || 0, expected: inBatch(e).length });
   admin('GET', '/rules', async () => { const r = await fetch('firestore.rules', { cache: 'no-cache' }); if (!r.ok) throw fail(404, 'The rules file was not found.'); return { text: (await r.text()).replace('TEACHER_EMAIL', sess('a').email.toLowerCase()) }; });
-  admin('GET', '/overview', async () => (syncPractice(), { now: now(), settings: site(), addresses: [{ url: new URL('./', location.href).href.replace(/#.*$/, '') }], students: DB.students.map(pub), tests: [...DB.tests.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt), exams: DB.exams.map(exOut).reverse() }));
+  admin('GET', '/overview', async () => (syncPractice(), syncLogins(), { now: now(), settings: site(), addresses: [{ url: new URL('./', location.href).href.replace(/#.*$/, '') }], students: DB.students.map(pub), tests: [...DB.tests.values()].map(summary).sort((a, b) => b.updatedAt - a.updatedAt), exams: DB.exams.map(exOut).reverse() }));
   admin('POST', '/refresh', async () => { await load(true); return { ok: true }; });
   admin('POST', '/settings', async (p, b) => {
     if (b.password) { if (b.password.length < 8) throw fail(400, 'Use at least 8 characters.'); const s = await signIn(sess('a').email, b.oldPassword); await auth('update', { password: b.password, returnSecureToken: true }, s.token); setSess('a', await signIn(s.email, b.password)); return { ok: true }; }
@@ -442,24 +480,28 @@
     const out = [];
     for (const x of (b.students || []).slice(0, 95)) {
       const name = str(x.name, 100).trim(), phone = str(x.phone, 40).trim(), location = str(x.location, 100).trim(), batch = str(x.batch, 40).trim() || 'QICU'; if (!name) continue;
+      const pin = phoneKey(phone), stop = !pin ? `Write a correct phone number for ${name}. It is the student’s password.` : !(await nameKey(name)) ? `Write the name of ${name} in letters.` : await twin(name, phone) ? `${name} with this phone number is already in the list.` : '';
+      if (stop) { if (!out.length) throw fail(400, stop); return { added: out, error: stop }; }
       let prefix = batch.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'qs'; if (/\d$/.test(prefix)) prefix += '-'; // batch "QICU 1" gives qicu1-001
       let n = Math.max(0, ...DB.students.map(s => s.sid.startsWith(prefix) && /^\d{3}$/.test(s.sid.slice(prefix.length)) ? +s.sid.slice(prefix.length) : 0));
-      const pin = newPin(); let sid, u;
-      try { for (;;) { sid = prefix + String(++n).padStart(3, '0'); try { u = await studentAccount(sid, pin); break; } catch (e) { if (e.message !== 'exists') throw e; } } const d = { sid, name, phone, location, batch, pin, inactive: false, createdAt: Math.round(now()) }; await commit([{ path: 'students/' + u, data: d }]); DB.students.push({ ...d, _id: u }); out.push({ id: sid, name, batch, pin }); } catch (e) { if (!out.length) throw e; return { added: out, error: `Stopped at ${name}: ${e.message}` }; }
+      let sid, u;
+      try { for (;;) { sid = prefix + String(++n).padStart(3, '0'); try { u = await studentAccount(sid, pin); break; } catch (e) { if (e.message !== 'exists') throw e; } } const d = { sid, name, phone, location, batch, pin, inactive: false, createdAt: Math.round(now()) }; await commit([{ path: 'students/' + u, data: d }]); const me2 = { ...d, _id: u }; DB.students.push(me2); await writeNames([await nameKey(name)], me2); out.push({ id: sid, name, batch, pin }); } catch (e) { if (!out.length) throw e; return { added: out, error: `Stopped at ${name}: ${e.message}` }; }
     }
     return { added: out };
   });
   const student = id => { const s = DB.students.find(x => x.sid === id); if (!s) throw fail(404, 'Student not found.'); return s; };
-  admin('POST', '/student/:id', async (p, b) => { const s = student(p.id), d = {}; if (b.name != null) d.name = str(b.name, 100).trim() || s.name; if (b.batch != null) d.batch = str(b.batch, 40).trim() || s.batch; if (b.phone != null) d.phone = str(b.phone, 40); if (b.location != null) d.location = str(b.location, 100).trim(); if (b.inactive != null) d.inactive = !!b.inactive; await commit([{ path: 'students/' + s._id, mask: true, data: d }]); Object.assign(s, d); return pub(s); });
+  admin('POST', '/student/:id', async (p, b) => { const s = student(p.id), d = {}; if (b.name != null) d.name = str(b.name, 100).trim() || s.name; if (b.batch != null) d.batch = str(b.batch, 40).trim() || s.batch; if (b.phone != null) d.phone = str(b.phone, 40); if (b.location != null) d.location = str(b.location, 100).trim(); if (b.inactive != null) d.inactive = !!b.inactive;
+    const n = { ...s, ...d }; if (!(await nameKey(n.name))) throw fail(400, 'Write the name in letters.'); if (n.phone !== (s.phone || '') && !phoneKey(n.phone)) throw fail(400, 'Write a correct phone number. It is the student’s password.'); if (phoneKey(n.phone) && await twin(n.name, n.phone, s)) throw fail(409, 'Another student has this name and this phone number.');
+    await commit([{ path: 'students/' + s._id, mask: true, data: d }]); Object.assign(s, d); if (s.lk !== await nameKey(s.name)) await writeNames([s.lk, await nameKey(s.name)], s); if (wantsPassword(s)) await setPassword(s, phoneKey(s.phone)); return pub(s); });
   admin('POST', '/pins', async (p, b) => {
     const out = [];
-    for (const id of b.ids || []) { const s = student(id); if (b.fresh) { const pin = newPin(), old = await signIn(mail(s.sid), s.pin).catch(x => { if (x.status && s.nextPin) return signIn(mail(s.sid), s.nextPin); throw x; }); await commit([{ path: 'students/' + s._id, mask: true, data: { nextPin: pin } }]); await auth('update', { password: pin, returnSecureToken: true }, old.token); await commit([{ path: 'students/' + s._id, mask: true, data: { pin } }]); s.pin = pin; s.nextPin = null; } out.push({ id: s.sid, name: s.name, batch: s.batch, pin: s.pin }); }
+    for (const id of b.ids || []) { const s = student(id); out.push({ id: s.sid, name: s.name, batch: s.batch, pin: s.pin }); }
     return { added: out };
   });
   admin('DELETE', '/student/:id', async p => {
     const s = student(p.id); for (const e of DB.exams.filter(e => e.started)) if ((await sumOf(e))[s._id]) throw fail(409, 'This student has exam results. Turn the account off instead, so the results stay.');
     try { const a = await signIn(mail(s.sid), s.pin); await auth('delete', {}, a.token); } catch (e) { if (!e.status) throw e; }
-    const pr = await query('students/' + s._id, 'practice', { select: ['at'] }); await commit([...pr.flatMap(x => [{ del: x._path }, ...SECTIONS.map(k => ({ del: `practice/${x._id}/work/${s._id}_${k}` }))]), { del: 'students/' + s._id }]); DB.students = DB.students.filter(x => x !== s); return { ok: true };
+    const pr = await query('students/' + s._id, 'practice', { select: ['at'] }); await commit([...pr.flatMap(x => [{ del: x._path }, ...SECTIONS.map(k => ({ del: `practice/${x._id}/work/${s._id}_${k}` }))]), { del: 'students/' + s._id }]); DB.students = DB.students.filter(x => x !== s); await writeNames([s.lk]); return { ok: true };
   });
   async function sumOf(e) { if (e.sumJson == null) { const d = await get(`exams/${e._id}/private/summary`); e.sumJson = d ? d.json : '{}'; } return J(e.sumJson); }
 
@@ -491,7 +533,7 @@
     const e = findExam(p.id), L = await liveOf(e), t = DB.tests.has(e.testId) ? await fullTest(e.testId) : null; if (t) await summarise(e);
     const have = new Set([...L.work.values()].map(w => w.uid)), au = t && audioList(t).length > 0, list = DB.students.filter(s => have.has(s._id) || (!s.inactive && (e.batch === '*' || s.batch === e.batch)));
     return { now: now(), exam: exOut(e), totals: t ? { listening: comp(t).listening.total, reading: comp(t).reading.total } : {}, rows: list.map(s => {
-      const r = { id: s.sid, name: s.name, batch: s.batch }, w = works(L, s._id); if (!Object.keys(w).length || !t) return r;
+      const r = { id: s.sid, phone: s.phone || '', name: s.name, batch: s.batch }, w = works(L, s._id); if (!Object.keys(w).length || !t) return r;
       const act = e.sections.find(x => w[x] && !closed(w[x], au)) || null, playing = act === 'listening' && au && w.listening.audioEnd == null, sc = scoreOf(e, t, L, s._id), sections = {};
       for (const x of e.sections) { const q = w[x]; sections[x] = q ? { started: q.startedAt, submitted: closed(q, au), answered: x === 'writing' ? words(q.answers) : count(q.answers), late: L.late.has(`${s._id}_${x}`), auto: !q.submitted } : {}; }
       return { ...r, attempt: `${e._id}~${s._id}`, active: act, deadline: act && !playing ? deadline(w[act], au) : null, audioPlaying: playing, sections, finishedAt: sc.finished, seen: Math.max(...Object.values(w).map(x => x.savedAt || 0)), left: Object.values(w).reduce((n, x) => n + (x.left || 0), 0), scores: sc.scores, marked: Engine.writingBand((L.marks.get(s._id) || {}).writing, t.writing.parts.length) != null };
@@ -524,8 +566,8 @@
     return { exams: ex.map(e => ({ id: e._id, title: e.title, date: e.date })), rows: st.map(s => ({ id: s.sid, name: s.name, inactive: !!s.inactive, cells: ex.map((e, i) => { const x = S[i][s._id]; return x ? { attempt: `${e._id}~${s._id}`, finished: x.f, scores: x.s } : null; }) })) };
   });
   admin('GET', '/exam/:id/results.csv', async p => {
-    const e = findExam(p.id); await liveOf(e); await summarise(e); const S = await sumOf(e), cell = v => { v = v == null ? '' : String(v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; }, rows = [['Candidate ID', 'Name', 'Batch', 'Listening raw', 'Listening band', 'Reading raw', 'Reading band', 'Writing band', 'Speaking band', 'Overall band']];
-    for (const s of DB.students) if (S[s._id]) { const x = S[s._id].s, f = k => x[k] || {}; rows.push([s.sid, s.name, s.batch, f('listening').score, f('listening').band, f('reading').score, f('reading').band, f('writing').band, f('speaking').band, x.overall]); }
+    const e = findExam(p.id); await liveOf(e); await summarise(e); const S = await sumOf(e), cell = v => { v = v == null ? '' : String(v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; }, rows = [['Name', 'Number', 'Batch', 'Listening raw', 'Listening band', 'Reading raw', 'Reading band', 'Writing band', 'Speaking band', 'Overall band']];
+    for (const s of DB.students) if (S[s._id]) { const x = S[s._id].s, f = k => x[k] || {}; rows.push([s.name, s.phone || '', s.batch, f('listening').score, f('listening').band, f('reading').score, f('reading').band, f('writing').band, f('speaking').band, x.overall]); }
     return '\uFEFF' + rows.map(r => r.map(cell).join(',')).join('\r\n');
   });
   /* Tries the things a stranger and a student must not be able to do, against the real database. */

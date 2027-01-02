@@ -109,7 +109,7 @@
         h('label.c', h('input', { type: 'checkbox', checked: e.earlySubmit, onchange: set({ earlySubmit: !e.earlySubmit }, 'Saved.') }), 'Students can finish early'), h('button.btn.small', { onclick: tryDo(async () => { const c = await A('GET', `/exam/${id}/results.csv`); download(`${e.title} ${e.date}.csv`, c, 'text/csv'); }, null) }, 'Download results for Excel'),
         h('button.btn.link', { onclick: tryDo(() => deleteExam(D.exam, D.rows.filter(r => r.attempt).length), () => go('#/exams')) }, 'Delete exam')));
       fill(body, D.rows.length ? h('table.t', h('thead', h('tr', ['Student', 'Now', ...e.sections.map(cap), 'Overall', ''].map(x => h('th', x)))), h('tbody', D.rows.map(r => { const away = r.active && n - r.seen > 180000, left = r.deadline && Math.max(0, Math.ceil((r.deadline - n) / 60000));
-        return h('tr', h('td', h('b', r.name), h('div.hint', r.id)), h('td', !r.attempt ? h('span.hint', 'Not started') : r.active ? [`${cap(r.active)}${r.audioPlaying ? ', recording playing' : `, ${left} min left`}`, away ? [' ', h('span.tag.bad', 'Nothing saved for 3 min')] : null] : r.finishedAt ? 'Finished' : 'Between sections', r.left ? [' ', h('span.tag.warn', `Left window ${r.left}×`)] : null), e.sections.map(s => h('td', progress(r, s))), h('td', h('b', bandText(r.scores && r.scores.overall))),
+        return h('tr', h('td', h('b', r.name), h('div.hint', r.phone)), h('td', !r.attempt ? h('span.hint', 'Not started') : r.active ? [`${cap(r.active)}${r.audioPlaying ? ', recording playing' : `, ${left} min left`}`, away ? [' ', h('span.tag.bad', 'Nothing saved for 3 min')] : null] : r.finishedAt ? 'Finished' : 'Between sections', r.left ? [' ', h('span.tag.warn', `Left window ${r.left}×`)] : null), e.sections.map(s => h('td', progress(r, s))), h('td', h('b', bandText(r.scores && r.scores.overall))),
           h('td', r.attempt ? h('div.row', { style: 'flex-wrap:nowrap;gap:.4em' }, h('button.btn.small', { onclick: () => go('#/mark/' + encodeURIComponent(r.attempt)) }, r.finishedAt && e.sections.includes('writing') && !r.marked ? 'Mark' : 'View'), h('button.btn.small', { onclick: tryDo(() => manage(r), refresh) }, 'Manage')) : null)); }))) : h('p.empty', 'No students in this batch yet.'));
     }
     await refresh(); put(main, head, body);
@@ -129,7 +129,7 @@
     const bandSel = (v, on) => h('select', { onchange: e => { on(e.target.value === '' ? null : +e.target.value); later(); } }, h('option', { value: '' }, '–'), Array.from({ length: 19 }, (_, i) => 9 - i / 2).map(b => h('option', { value: b, selected: b === v }, b.toFixed(1))));
     const CR = i => [['ta', i ? 'Task response' : 'Task achievement'], ['cc', 'Coherence and cohesion'], ['lr', 'Lexical resource'], ['gra', 'Grammar range and accuracy']];
     drawTop();
-    put(main, h('p', h('a', { href: '#/exams' }, 'All exams')), h('div.row', h('h1.grow', { style: 'margin:0' }, r.candidate.name, ' ', h('span.hint', r.candidate.id)), st), h('p.hint', `${r.exam} · ${dateText(r.date)}`), top, h('div', { style: 'height:1.2em' }),
+    put(main, h('p', h('a', { href: '#/exams' }, 'All exams')), h('div.row', h('h1.grow', { style: 'margin:0' }, r.candidate.name), st), h('p.hint', `${r.exam} · ${dateText(r.date)}`), top, h('div', { style: 'height:1.2em' }),
       r.writing.map((w, i) => { const x = W['t' + (i + 1)]; return h('section.panel', h('h2', w.title || `Task ${i + 1}`), h('details', h('summary', 'Show the question'), h('div.wprompt', { html: w.html }), w.image ? h('img', { src: '/media/' + w.image, alt: 'Task picture', style: 'max-width:100%' }) : null),
         h('div.two', h('div', h('div.essay', { lang: 'en' }, w.answer || 'No answer'), h('p.hint', `${Engine.words(w.answer)} words${w.minWords && Engine.words(w.answer) < w.minWords ? `, under the ${w.minWords} minimum` : ''}`)), h('div', h('div.crit', CR(i).map(([k, t]) => [h('span', t), bandSel(x[k] == null ? null : x[k], v => { x[k] = v; })])), field('Feedback for the student', h('textarea', { rows: 7, value: x.comment || '', oninput: e => { x.comment = e.target.value; later(); } }))))); }),
       h('section.panel', h('h2', 'Speaking and comment'), field('Speaking band, from your speaking test', bandSel(speaking, v => { speaking = v; })), field('Comment for the student', h('textarea', { rows: 3, value: comment, oninput: e => { comment = e.target.value; later(); } }))),
@@ -172,7 +172,7 @@
       students.draft = F;
       fill(rows, F.map((r, i) => {
         const box = (k, label, more) => field(label, h('input', { type: 'text', value: r[k], autocomplete: 'off', 'data-k': k, oninput: e => { r[k] = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); addRow(); } }, onpaste: e => paste(e, i, k), ...more }));
-        return h('div.stu', box('name', 'Name'), box('phone', 'Number', { inputmode: 'tel' }), box('location', 'Location'), box('batch', 'Batch', { list: 'bl' }),
+        return h('div.stu', box('name', 'Name'), box('phone', 'Phone number', { inputmode: 'tel' }), box('location', 'Location'), box('batch', 'Batch', { list: 'bl' }),
           h('button.btn', { type: 'button', 'aria-label': `Remove student ${i + 1}`, disabled: F.length === 1, onclick: () => { F.splice(i, 1); drawRows(); } }, 'Remove'));
       }));
       if (focus != null) $$('.stu', rows)[focus].querySelector('input').focus();
@@ -186,21 +186,24 @@
       drawRows();
     };
     drawRows();
-    put(main, h('h1', 'Students'), h('section.panel', h('h2', 'Add students'), h('datalist', { id: 'bl' }, batches().map(x => h('option', { value: x }))), rows,
+    const note = h('p.hint', { role: 'status' }), tellMe = () => { if (!note.isConnected && tellMe.on) return removeEventListener('logins', tellMe); tellMe.on = true; note.textContent = window.loginState || ''; note.hidden = !window.loginState; };
+    addEventListener('logins', tellMe);
+    put(main, h('h1', 'Students'), note, h('section.panel', h('h2', 'Add students'), h('datalist', { id: 'bl' }, batches().map(x => h('option', { value: x }))), rows,
       h('div.row', { style: 'margin-top:1em' }, h('button.btn', { type: 'button', onclick: addRow }, 'Add another student'), h('button.btn.primary', { onclick: tryDo(async () => {
         const l = F.filter(used); if (!l.length) throw new Error('Write the name of at least one student.');
         const bad = l.find(r => !r.name.trim() || !r.batch.trim()); if (bad) throw new Error(bad.name.trim() ? `Write a batch for ${bad.name}.` : 'One student has no name.');
+        const np = l.find(r => !phoneKey(r.phone)); if (np) throw new Error(`Write a correct phone number for ${np.name}. It is the student’s password.`);
         if (l.length > 95) throw new Error('Add up to 95 students at a time.');
         const r = await A('POST', '/students', { students: l }, 60000); const left = l.slice(r.added.length); students.draft = left.length ? left : null; return r;
-      }, async r => { if (r.error) toast(r.error, true); await slips(r.added); await route(); }) }, 'Save and create IDs')), h('p.hint', { style: 'margin-bottom:0' }, 'Number and Location are optional. You can also copy cells from Excel and paste them into the Name box.')),
+      }, async r => { if (r.error) toast(r.error, true); await slips(r.added); await route(); }) }, 'Save students')), h('p.hint', { style: 'margin-bottom:0' }, 'Students sign in with their name and phone number. Location is optional. You can also copy cells from Excel and paste them into the Name box.')),
       O.students.length ? h('div.row', { style: 'margin-bottom:.8em' }, h('input', { type: 'search', placeholder: 'Find a student', 'aria-label': 'Find a student', oninput: e => { q = e.target.value.toLowerCase(); draw(); } }), h('select', { 'aria-label': 'Batch', onchange: e => { b = e.target.value; draw(); } }, h('option', { value: '' }, 'All batches'), batches().map(x => h('option', { value: x }, x))), h('span.grow'), h('button.btn', { onclick: tryDo(async () => A('POST', '/pins', { ids: list().filter(s => !s.inactive).map(s => s.id) }), r => slips(r.added)) }, 'Show and print slips')) : null, body);
     const list = () => O.students.filter(s => (!b || s.batch === b) && (!q || (s.name + s.id + s.phone + s.location).toLowerCase().includes(q)));
-    function draw() { const l = list(); fill(body, l.length ? h('div.panel.scroll', h('table.t', h('thead', h('tr', ['ID', 'Name', 'Number', 'Location', 'Batch', ''].map(x => h('th', x)))), h('tbody', l.map(s => h('tr', h('td', s.id), h('td', s.name, s.inactive ? [' ', h('span.tag', 'Off')] : null), h('td', s.phone), h('td', s.location), h('td', s.batch), h('td', h('div.row', { style: 'gap:.4em;flex-wrap:nowrap' }, h('button.btn.small', { onclick: tryDo(() => edit(s)) }, 'Edit'), h('button.btn.small', { onclick: tryDo(() => A('POST', '/pins', { ids: [s.id], fresh: true }), r => slips(r.added)) }, 'New PIN')))))))) : h('p.empty', O.students.length ? 'No student matches.' : '')); }
-    draw();
+    function draw() { const l = list(); fill(body, l.length ? h('div.panel.scroll', h('table.t', h('thead', h('tr', ['Name', 'Phone number', 'Location', 'Batch', ''].map(x => h('th', x)))), h('tbody', l.map(s => h('tr', h('td', h('b', s.name), s.inactive ? [' ', h('span.tag', 'Off')] : null), h('td', s.phone, s.noPhone ? [' ', h('span.tag.warn', 'Add a phone number')] : null), h('td', s.location), h('td', s.batch), h('td', h('div.row', { style: 'gap:.4em;flex-wrap:nowrap' }, h('button.btn.small', { onclick: tryDo(() => edit(s)) }, 'Edit')))))))) : h('p.empty', O.students.length ? 'No student matches.' : '')); }
+    tellMe(); draw();
   }
   async function edit(s) {
     const n = h('input', { type: 'text', value: s.name }), b = h('input', { type: 'text', value: s.batch }), p = h('input', { type: 'text', value: s.phone }), loc = h('input', { type: 'text', value: s.location }), off = h('input', { type: 'checkbox', checked: s.inactive });
-    const r = await dialog(s.id, [field('Name', n), field('Number', p), field('Location', loc), field('Batch', b), h('label.c', off, 'Account off: cannot sign in, results are kept')], [['Delete student', 'del', ''], ['Cancel', false], ['Save', 'save', 'primary']]);
+    const r = await dialog(s.name, [field('Name', n, 'The student signs in with this name.'), field('Phone number', p, 'This is the student’s password.'), field('Location', loc), field('Batch', b), h('label.c', off, 'Account off: cannot sign in, results are kept')], [['Delete student', 'del', ''], ['Cancel', false], ['Save', 'save', 'primary']]);
     if (!r) return false;
     if (r === 'del') { if (!await confirmBox(`Delete ${s.name}?`, 'You cannot undo this.', 'Delete', true)) return false; return A('DELETE', '/student/' + s.id); }
     return A('POST', '/student/' + s.id, { name: n.value, batch: b.value, phone: p.value, location: loc.value, inactive: off.checked });
@@ -208,7 +211,7 @@
   async function slips(l) {
     const url = (O.addresses.find(a => !a.virtual) || {}).url || '';
     document.body.classList.add('slipmode');
-    await dialog(`Sign-in slips (${l.length})`, [h('p.noprint', 'Give each student their own slip. Only the teacher account can see these PINs.'), h('div.slips', l.map(s => h('div.slip', h('b', s.name), h('div', s.batch), h('div', 'ID: ', h('b.p', s.id)), h('div', 'PIN: ', h('b.p', s.pin)), h('div.hint', url))))], [['Copy all', () => { navigator.clipboard ? navigator.clipboard.writeText(l.map(s => `${s.name}\t${s.id}\t${s.pin}`).join('\n')).then(() => toast('Copied.')) : toast('This browser cannot copy. Print instead.', true); }, 'noprint'], ['Print', () => { print(); }, 'noprint'], ['Close', true, 'noprint']]);
+    await dialog(`Sign-in slips (${l.length})`, [h('p.noprint', 'Give each student their own slip. The name and phone number are their sign-in details.'), h('div.slips', l.map(s => h('div.slip', h('div', s.batch), h('div', 'Candidate ID: ', h('b.p', s.name)), h('div', 'Password: ', h('b.p', s.pin)), h('div.hint', url))))], [['Copy all', () => { navigator.clipboard ? navigator.clipboard.writeText(l.map(s => `${s.name}\t${s.pin}`).join('\n')).then(() => toast('Copied.')) : toast('This browser cannot copy. Print instead.', true); }, 'noprint'], ['Print', () => { print(); }, 'noprint'], ['Close', true, 'noprint']]);
     document.body.classList.remove('slipmode');
   }
 

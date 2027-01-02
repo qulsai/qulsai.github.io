@@ -9,9 +9,9 @@
     P.student ? dash() : login();
   }
   function login() {
-    const id = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, required: true }), pin = h('input.pin', { type: 'text', autocomplete: 'one-time-code', inputmode: 'numeric', spellcheck: false, required: true }) /* not a password box, so browsers do not fill in the teacher's saved password */, err = h('p.err', { role: 'alert' }), btn = h('button.btn.primary', { type: 'submit' }, 'Sign in');
+    const id = h('input', { type: 'text', placeholder: 'Your full name', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, required: true }), pin = h('input.pin', { type: 'text', placeholder: 'Your phone number', autocomplete: 'one-time-code', inputmode: 'tel', spellcheck: false, required: true }) /* not a password box, so browsers do not fill in the teacher's saved password */, err = h('p.err', { role: 'alert' }), btn = h('button.btn.primary', { type: 'submit' }, 'Sign in');
     const form = h('form', { onsubmit: async e => { e.preventDefault(); btn.disabled = true; err.textContent = ''; try { await api('POST', '/api/login', { role: 'student', id: id.value, password: pin.value }); await dash(); } catch (x) { err.textContent = x.message; pin.value = ''; pin.focus(); } btn.disabled = false; } },
-      h('h1', 'Sign in to your exam'), h('label.f', h('span', 'Candidate ID'), id), h('label.f', h('span', 'PIN'), pin), btn, err, h('p.hint', 'Your ID and PIN are on the slip from your teacher. ', h('a', { href: 'teacher.html' }, 'Teacher sign-in')));
+      h('h1', 'Sign in to your exam'), h('label.f', h('span', 'Candidate ID'), id), h('label.f', h('span', 'Password'), pin), btn, err);
     /* home, a dotted flight path, and an airplane */
     const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('viewBox', '0 0 560 210'); svg.setAttribute('aria-hidden', 'true');
@@ -50,7 +50,7 @@
       return h('section', { 'aria-label': 'Practice Section' }, h('h1', 'Practice Section'), !l ? h('p.empty', 'Practice tests are not ready yet. Ask your teacher.') : !l.length ? h('p.empty', 'There are no practice tests yet.') : [h('p.hint', { style: 'margin-top:-.4em' }, 'Take these tests at any time, as often as you like.'), l.length > 5 ? h('input', { type: 'search', placeholder: 'Find a practice test', 'aria-label': 'Find a practice test', style: 'margin-bottom:1em', oninput: e => draw(e.target.value) }) : null, box]);
     }
     const now = d.exams.filter(e => e.status !== 'finished'), past = d.exams.filter(e => e.status === 'finished');
-    fill(app, h('header.bar', brand(), h('span.grow'), h('span', `${d.student.name} (${d.student.id})`), h('button.btn', { onclick: async () => { await api('POST', '/api/logout', { role: 'student' }).catch(() => {}); location.reload(); } }, 'Sign out')),
+    fill(app, h('header.bar', brand(), h('span.grow'), h('span', d.student.name), h('button.btn', { onclick: async () => { await api('POST', '/api/logout', { role: 'student' }).catch(() => {}); location.reload(); } }, 'Sign out')),
       h('main.wrap.cols', h('section', { 'aria-label': 'Your exams' }, h('h1', 'Your exams'), now.length ? now.map(card) : h('p.empty', 'No exam is open for you now. This page checks again by itself.'), past.length ? [h('h2', { style: 'margin-top:1.6em' }, 'Finished'), past.map(card)] : null), practice(d.practice)));
     clearTimeout(dash.t);
     let v = null; const due = Math.min(...d.exams.filter(e => !e.open && e.openAt).map(e => e.openAt));

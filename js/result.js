@@ -9,7 +9,7 @@ const shown = a => a.length ? a.join('  or  ') : '(no answer set)';
   const s = r.scores, m = r.marking || {};
   fill(app, h('header.bar', h('div.brand', r.academy), h('span.grow'), h('button.btn', { onclick: () => print() }, 'Print or save as PDF'), id.startsWith('preview') ? h('a.btn', { href: 'teacher.html#/tests' }, 'Back to tests') : h('a.btn', { href: './' }, 'My exams')),
     h('main.wrap.narrow',
-      h('h1', `${r.academy}: practice test result`), h('p', h('b', r.candidate.name), ` (${r.candidate.id})`, h('br'), [r.exam, dateText(r.date), r.type === 'general' ? 'General Training' : 'Academic'].filter(Boolean).join(' · ')),
+      h('h1', `${r.academy}: practice test result`), h('p', h('b', r.candidate.name), h('br'), [r.exam, dateText(r.date), r.type === 'general' ? 'General Training' : 'Academic'].filter(Boolean).join(' · ')),
       h('div.bands', [...r.order, 'speaking'].filter(k => s[k] && !(r.practice && k === 'writing')).map(k => h('div.bandbox', h('b', bandText(s[k].band)), h('span', cap(k) + (s[k].total ? ` ${s[k].score}/${s[k].total}` : '')))), r.practice ? null : h('div.bandbox.main', h('b', bandText(s.overall)), h('span', overallLabel(s)))),
       h('p.hint', 'Bands are estimates for practice. This is not an official IELTS result.' + (r.practice && r.writing.length ? ' Writing is not marked automatically. Show your answer to your teacher.' : '')),
       m.comment ? h('section.panel', h('h2', 'Teacher’s comment'), h('div', { style: 'white-space:pre-wrap' }, m.comment)) : null,

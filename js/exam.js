@@ -56,7 +56,7 @@
     return b;
   }
   function confirmDetails() {
-    screen('Confirm your details', [h('dl', h('dt', 'Name'), h('dd', A.candidate.name), h('dt', 'Candidate ID'), h('dd', A.candidate.id), h('dt', 'Exam'), h('dd', A.title)), h('p', 'If anything is wrong, tell your teacher before you start.')],
+    screen('Confirm your details', [h('dl', h('dt', 'Name'), h('dd', A.candidate.name), h('dt', 'Exam'), h('dd', A.title)), h('p', 'If anything is wrong, tell your teacher before you start.')],
       'My details are correct', () => { fullscreen(); A.order[0] === 'listening' && A.info.listening.audio.length ? soundCheck() : instructions(); });
   }
   let ctx = null;
@@ -142,8 +142,8 @@
       if (!online) fill(banner, wasSignedOut ? 'You were signed out. Your answers are kept here. ' : 'Connection lost. Keep working: your answers are safe on this computer and will be sent when the connection returns.', wasSignedOut ? h('button', { onclick: relogin }, 'Sign in again') : '');
     }
     async function relogin() {
-      const pin = h('input', { type: 'password', 'aria-label': 'PIN', style: 'font:inherit;padding:.4em' });
-      if (await dialog('Sign in again', h('p', `PIN for ${A.candidate.id}: `, pin), [['Cancel', false], ['Sign in', true]])) try { await api('POST', '/api/login', { id: A.candidate.id, password: pin.value, role: 'student' }); online = true; wasSignedOut = false; push(); } catch (e) { toast(e.message, true); }
+      const pin = h('input', { type: 'password', 'aria-label': 'Phone number', style: 'font:inherit;padding:.4em' });
+      if (await dialog('Sign in again', h('p', `Phone number of ${A.candidate.name}: `, pin), [['Cancel', false], ['Sign in', true]])) try { await api('POST', '/api/login', { id: A.candidate.name, password: pin.value, role: 'student' }); online = true; wasSignedOut = false; push(); } catch (e) { toast(e.message, true); }
     }
 
     /* header */
@@ -152,7 +152,7 @@
     const vol = sec === 'listening' && A.info.listening.audio.length ? h('label.vol', 'Volume', h('input', { type: 'range', min: 0, max: 1, step: .05, value: prefs.volume, 'aria-label': 'Volume', oninput: e => { prefs.volume = +e.target.value; if (player) player.volume = prefs.volume; LS.set('qs-prefs', prefs); } })) : null;
     const notesBtn = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => toggleNotes() }, 'Notes');
     const endBtn = A.earlySubmit ? h('button.btn', { type: 'button', onclick: endEarly }, 'Finish section') : null;
-    const top = h('header.top', h('div.who', h('b', A.candidate.name), h('span', `${A.candidate.id} · ${A.academy}`)), timer,
+    const top = h('header.top', h('div.who', h('b', A.candidate.name), h('span', A.academy)), timer,
       h('div.tools', net, vol, h('button', { type: 'button', onclick: help }, 'Help'), h('button', { type: 'button', onclick: settings }, 'Settings'), notesBtn, h('button', { type: 'button', onclick: hide }, 'Hide'), endBtn));
 
     /* content: every part is drawn once and kept, so scrolling and highlights stay as they were */
